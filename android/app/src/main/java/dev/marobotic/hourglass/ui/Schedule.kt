@@ -3,6 +3,11 @@ package dev.marobotic.hourglass.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +53,7 @@ fun ScheduleScreen(nav: Nav, version: Int, clock: Long) {
     val repo = nav.repo
     val today = remember(clock / 60_000) { LocalDate.now(repo.zone) }
     var month by rememberSaveable { mutableStateOf(false) }
+    var day by rememberSaveable { mutableStateOf(true) }
     var anchor by rememberSaveable { mutableStateOf(today.toString()) }
     var picked by rememberSaveable { mutableStateOf(today.toString()) }
     val a = LocalDate.parse(anchor)
@@ -57,28 +63,47 @@ fun ScheduleScreen(nav: Nav, version: Int, clock: Long) {
     val weeks = ((java.time.temporal.ChronoUnit.DAYS.between(gridStart, first.plusMonths(1).minusDays(1)) + 1 + 6) / 7).toInt()
     val from = if (month) gridStart else ws
     val to = if (month) gridStart.plusDays(weeks * 7L - 1) else ws.plusDays(6)
-    val blocks = remember(version, from, to) { merge(repo.occurrences(from, to)) }
+    val pd = LocalDate.parse(picked)
+    val blocks = remember(version, from, to, pd, day) { merge(repo.occurrences(if (day && !month) pd else from, if (day && !month) pd else to)) }
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        T(if (month) "${first.month.name.lowercase().replaceFirstChar { it.uppercase() }} ${first.year}" else "${Dates.short(ws)} – ${Dates.short(ws.plusDays(6))}", 18, bold = true, maxLines = 1)
+                        T(if (month) "${first.month.name.lowercase().replaceFirstChar { it.uppercase() }} ${first.year}" else if (day) Dates.short(pd) else "${Dates.short(ws)} – ${Dates.short(ws.plusDays(6))}", 15, bold = true, maxLines = 1)
                     }
-                    IconButton({ anchor = (if (month) first.minusMonths(1) else ws.minusWeeks(1)).toString() }) { Icon(Icons.Outlined.ChevronLeft, "Back", tint = HColors.fg) }
-                    IconButton({ anchor = (if (month) first.plusMonths(1) else ws.plusWeeks(1)).toString() }) { Icon(Icons.Outlined.ChevronRight, "Forward", tint = HColors.fg) }
+                    IconButton({ if (day && !month) { picked = pd.minusDays(1).toString(); anchor = picked } else anchor = (if (month) first.minusMonths(1) else ws.minusWeeks(1)).toString() }) { Icon(Icons.Outlined.ChevronLeft, "Back", tint = HColors.fg) }
+                    IconButton({ if (day && !month) { picked = pd.plusDays(1).toString(); anchor = picked } else anchor = (if (month) first.plusMonths(1) else ws.plusWeeks(1)).toString() }) { Icon(Icons.Outlined.ChevronRight, "Forward", tint = HColors.fg) }
                 }
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Tab("Week", !month) { month = false }
-                    Tab("Month", month) { month = true }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Tab("Day", day && !month) { day = true; month = false }
+                    Tab("Week", !day && !month) { day = false; month = false }
+                    Tab("Month", month) { month = true; day = false }
                     Spacer(Modifier.weight(1f))
                     Tab("Today", false) { anchor = today.toString(); picked = today.toString() }
                 }
             }
-            if (!month) {
+            if (day && !month) {
+                item {
+                    Row(Modifier.fillMaxWidth()) { for (i in 0..6) {
+                        val date = ws.plusDays(i.toLong())
+                        Column(Modifier.weight(1f).clickable { picked = date.toString() }.padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            T(Dates.WEEKDAYS[Dates.iso(date) - 1].take(1), 12, HColors.muted)
+                            T("${date.dayOfMonth}", 15, if (date == today) HColors.accentInk else HColors.fg, bold = date == pd)
+                            Box(Modifier.fillMaxWidth().height(2.dp).background(if (date == pd) HColors.accent else Color.Transparent))
+                        }
+                    } }
+                }
+                item {
+                    var drag = 0f
+                    Box(Modifier.pointerInput(picked) { detectHorizontalDragGestures(onHorizontalDrag = { _, dx -> drag += dx }, onDragEnd = {
+                        if (kotlin.math.abs(drag) > 60.dp.toPx()) { picked = pd.plusDays(if (drag < 0) 1 else -1).toString(); anchor = picked }; drag = 0f
+                    }) }) { DayTimeline(blocks, pd, today, clock, repo.zone) { nav.sheets.session = it.first } }
+                }
+            } else if (!month) {
                 for (i in 0..6) {
                     val d = ws.plusDays(i.toLong())
                     val list = blocks.filter { it.first.date == d }
@@ -115,9 +140,35 @@ fun ScheduleScreen(nav: Nav, version: Int, clock: Long) {
                 items(list, key = { "m" + it.first.eventId + it.first.date }) { b -> BlockCard(b, clock) { nav.sheets.session = b.first } }
             }
         }
-        FloatingActionButton({ nav.sheets.event = null to mapOf("date" to (if (month) picked else today.toString())) }, Modifier.align(Alignment.BottomEnd).padding(18.dp), containerColor = HColors.accent, shape = RectangleShape) {
-            Icon(Icons.Outlined.Add, "Add event", tint = Color.White)
+    }
+}
+
+@Composable
+private fun DayTimeline(blocks: List<Block>, date: LocalDate, today: LocalDate, clock: Long, zone: java.time.ZoneId, onOpen: (Block) -> Unit) {
+    val start = minOf(8, blocks.minOfOrNull { Dates.minutes(it.startTime) / 60 } ?: 8)
+    val end = maxOf(18, blocks.maxOfOrNull { (Dates.minutes(it.endTime) + 59) / 60 } ?: 18)
+    Box(Modifier.fillMaxWidth().height(((end - start + 1) * 64).dp)) {
+        for (hour in start..end) Row(Modifier.fillMaxWidth().offset(y = ((hour - start) * 64).dp)) {
+            T(Dates.t("%02d:00".format(hour)), 12, HColors.faint, modifier = Modifier.width(64.dp))
+            Box(Modifier.weight(1f).padding(top = 8.dp).height(1.dp).background(HColors.border))
         }
+        for (b in blocks) {
+            val overlaps = blocks.filter { it.startMs < b.endMs && it.endMs > b.startMs }
+            val lane = overlaps.indexOf(b)
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 64.dp)) {
+                val width = maxWidth / overlaps.size.coerceAtLeast(1)
+                Column(Modifier.offset(x = width * lane, y = ((Dates.minutes(b.startTime) - start * 60) * 64f / 60).dp)
+                    .width(width - 4.dp).height(maxOf(52f, (Dates.minutes(b.endTime) - Dates.minutes(b.startTime)) * 64f / 60).dp)
+                    .background(hex(b.first.color).copy(alpha = 0.2f)).border(1.dp, hex(b.first.color).copy(alpha = 0.4f))
+                    .clickable { onOpen(b) }.padding(8.dp)) {
+                    T(b.first.title, 13, bold = true, maxLines = 2)
+                    T(Dates.range(b.startTime, b.endTime), 12, HColors.muted, maxLines = 1)
+                    b.first.location?.let { T(it, 12, HColors.muted, maxLines = 1) }
+                }
+            }
+        }
+        val minute = Dates.local(clock, zone).let { it.hour * 60 + it.minute }
+        if (date == today && minute in start * 60..end * 60) Box(Modifier.padding(start = 60.dp).offset(y = ((minute - start * 60) * 64f / 60).dp).fillMaxWidth().height(1.dp).background(HColors.accent))
     }
 }
 

@@ -38,7 +38,7 @@ struct NoteLine: Equatable {
 struct LineKind: Equatable { var kind: String; var indent: Int; var prefix: Int; var num = 0; var checked = false }
 
 enum NoteFormat {
-    static let fonts = ["Inter", "Lora", "JetBrains Mono", "Caveat", "Playfair Display"]
+    static let fonts = ["Noto Sans", "Inter", "Lora", "JetBrains Mono", "Caveat", "Playfair Display"]
     static let sizes = [12, 14, 15, 16, 18, 20, 24, 28, 32, 40]
     static let defaultSize = 15
     static let headingSizes = [0, 26, 21, 18]

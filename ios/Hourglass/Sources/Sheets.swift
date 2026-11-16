@@ -9,10 +9,10 @@ struct SheetFrame<Content: View>: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 2) {
-                        T(title, 20, bold: true)
+                        T(title, 17, bold: true)
                         if let subtitle { T(subtitle, 12, H.muted) }
                     }
                     Spacer()
@@ -20,11 +20,13 @@ struct SheetFrame<Content: View>: View {
                 }
                 content()
             }
-            .padding(20)
+            .padding(16)
         }
         .background(H.surface)
         .presentationBackground(H.surface)
         .presentationDragIndicator(.visible)
+        .presentationCornerRadius(0).tint(H.accent).scrollIndicators(.hidden)
+        .font(H.mono(14)).modifier(MotionPolicy())
     }
 }
 
@@ -231,7 +233,7 @@ struct SessionSheet: View {
             }
             if occ.course_id != nil {
                 SectionLabel(text: "Notes for this session")
-                if notes.isEmpty { T("None yet.", 12, H.faint) }
+
                 ForEach(notes) { n in NoteRow(note: n).onTapGesture { dismiss(); path.append(.note(n.id)) } }
                 HButton(notes.isEmpty ? "Start a note for this session" : "Add another note", icon: "square.and.pencil", primary: true) {
                     let n = store.addNote(course: occ.course_id, date: occ.session, event: occ.event_id, title: Dates.short(occ.session) + (notes.isEmpty ? "" : " (\(notes.count + 1))"))

@@ -11,6 +11,7 @@ import UIKit
 struct Attachment: Identifiable { let id = UUID(); let name: String; let mime: String; var fileId: String?; var error: String? }
 struct AssistantView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var sheets: Sheets
     @Environment(\.dismiss) private var dismiss
     @StateObject private var opener = FileOpener()
     @State private var chat: [String: Any] = [:]
@@ -29,7 +30,7 @@ struct AssistantView: View {
     @State private var driveFolder = ""
     @State private var driveCourse = ""
     @State private var mode = "auto"
-    @State private var showSteps = true              // "What it's doing" under Working
+    @State private var showSteps = false              // "What it's doing" under Working
     @State private var openSteps: Set<String> = []   // finished answers whose steps are shown
     @State private var now = Date()
     @State private var seen: Set<String> = []        // on screen once: later messages rise in
@@ -39,6 +40,9 @@ struct AssistantView: View {
     @State private var editing: String?              // id of the user message being edited
     @State private var usageOpen = false
     @State private var notice: String?
+    @State private var atBottom = true
+    @State private var visibleLimit = 60
+    @State private var composerHeight: CGFloat = 44
     @FocusState private var typing: Bool              // the message box has the keyboard
     private var uploading: Bool { attachments.contains { $0.fileId == nil && $0.error == nil } }
 
@@ -59,7 +63,7 @@ struct AssistantView: View {
     }
     private var serverBusy: Bool { chat["busy"] as? Bool ?? false }
     // The draft is kept per account, so it survives view switches and restarts.
-    private var draftKey: String { "assistant_draft_" + (store.account ?? "") }
+    private var draftKey: String { "assistant_draft_" + (store.account ?? "") + "_" + (chat["id"] as? String ?? "current") }
     // One cover at a time: the picker closes, then the settings open.
     private func openSettingsAfterPicker() {
         modelOpen = false
@@ -92,7 +96,7 @@ struct AssistantView: View {
         do {
             let c = try await store.assistant("GET")
             problem = nil
-            withAnimation(.easeOut(duration: 0.22)) { chat = c }
+            chat = c
             if let value = c["mode"] as? String { mode = value }
             if !ready {
                 seen = Set(messages(c).map(key))
@@ -106,7 +110,7 @@ struct AssistantView: View {
         } catch { problem = error.localizedDescription }
     }
 
-    private func send(_ text: String) {
+    private func send(_ text: String, steer: Bool = false) {
         let files = attachments.compactMap(\.fileId)
         let kept = attachments
         // With only files, the server says what the message is.
@@ -124,7 +128,7 @@ struct AssistantView: View {
                 if let editId {
                     result = try await store.assistant("POST", "/edit", ["message_id": editId, "text": t, "files": files])
                 } else {
-                    result = try await store.assistant("POST", "/message", ["text": t, "files": files, "mode": mode])
+                    result = try await store.assistant("POST", "/message", ["text": t, "files": files, "mode": mode, "steer": steer])
                 }
                 if (result["queued"] as? Bool) == true || (result["steer"] as? Bool) == true { pending = nil }
                 if (result["quick"] as? Bool) == true { pending = nil }
@@ -258,12 +262,12 @@ struct AssistantView: View {
         let id: String = q["id"] as? String ?? ""
         let text: String = q["text"] as? String ?? ""
         return HStack(alignment: .top, spacing: 8) {
-            Spacer(minLength: 48)
+            Spacer(minLength: 64)
             VStack(alignment: .trailing, spacing: 3) {
                 T(text, 15, H.muted)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .padding(.horizontal, 16).padding(.vertical, 12)
                     .background(H.surface).overlay(Rectangle().stroke(H.border, lineWidth: 1))
-                T("Queued", 10, H.faint)
+                T("Queued · after this reply", 12, H.gold)
             }
             Button { cancelQueued(id) } label: {
                 Image(systemName: "xmark").font(.system(size: 12)).foregroundStyle(H.muted).frame(width: 30, height: 36)
@@ -275,32 +279,24 @@ struct AssistantView: View {
     private static let modes: [(String, String)] = [("ask", "Ask"), ("auto", "Auto"), ("plan", "Plan"), ("dangerous", "Dangerous")]
     private var effortSuffix: String { (chat["effort"] as? String).map { " · " + $0 } ?? "" }
 
-    // The model chip and the permission modes (as on the desktop assistant).
+    // Metro footer: account, model/effort, then permission mode. All legacy
+    // modes remain available in the menu, rather than overflowing a phone row.
     private var modeBar: some View {
-        HStack(spacing: 6) {
-            Button { modelOpen = true } label: {
-                T(engineLabel + effortSuffix + " ▾", 11, H.fg, lines: 1).padding(.horizontal, 9).padding(.vertical, 5)
-                    .background(H.surface2).overlay(Rectangle().stroke(H.border, lineWidth: 1))
+        VStack(alignment: .leading, spacing: 4) {
+            T([chat["engine_name"] as? String ?? chat["engine"] as? String ?? "Free", store.account].compactMap { $0 }.joined(separator: " · "), 12, H.faint, lines: 1)
+            HStack(spacing: 8) {
+                Button { modelOpen = true } label: { T(engineLabel + effortSuffix + " ⌄", 12, H.muted, lines: 1).frame(minHeight: 36) }
+                    .buttonStyle(.plain).accessibilityLabel("Model and effort")
+                Spacer(minLength: 0)
+                Menu {
+                    ForEach(Self.modes, id: \.0) { value, title in
+                        Button { setMode(value) } label: { Label(title, systemImage: mode == value ? "checkmark" : "") }
+                    }
+                } label: { T(kindLabel(mode) + " ⌄", 12, mode == "dangerous" ? H.accentInk : H.muted).frame(minHeight: 36) }
+                .disabled(serverBusy)
             }
-            .buttonStyle(.plain)
-            .frame(maxWidth: 190)
-            ForEach(Self.modes, id: \.0) { pair in modeChip(pair.0, pair.1) }
-            Spacer(minLength: 0)
-        }.padding(.horizontal, 14).padding(.top, 4)
+        }.padding(.horizontal, 16).padding(.bottom, 8)
     }
-    private func modeChip(_ value: String, _ title: String) -> some View {
-        let on: Bool = mode == value
-        let danger: Bool = value == "dangerous"
-        let ink: Color = on && danger ? Color.white : on ? H.accent : H.muted
-        let fill: Color = on && danger ? H.accent : Color.clear
-        return Button { setMode(value) } label: {
-            T(title, 11, ink, bold: on)
-                .padding(.horizontal, 9).padding(.vertical, 5)
-                .background(fill)
-                .overlay(Rectangle().stroke(on ? H.accent : H.border, lineWidth: 1))
-        }.disabled(serverBusy)
-    }
-
     private var editBar: some View {
         HStack(spacing: 8) {
             Image(systemName: "pencil").font(.system(size: 12)).foregroundStyle(H.accent)
@@ -312,57 +308,122 @@ struct AssistantView: View {
 
     // The message box stays usable while a reply runs: what is sent then is queued.
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            Menu {
-                Button { importing = true } label: { Label("Files", systemImage: "doc") }
-                PhotosPicker(selection: $photoItems, matching: .images) { Label("Photos", systemImage: "photo") }
-                Button { driveOpen = true; loadDrive() } label: { Label("From Drive", systemImage: "externaldrive") }
-            } label: { Image(systemName: "paperclip").font(.system(size: 18)).foregroundStyle(H.muted).frame(width: 36, height: 44) }
-            .disabled(!enabled)
-            TextField("", text: $input, prompt: Text(serverBusy ? "Queue a message…" : "Ask Hourglass…").foregroundStyle(H.faint), axis: .vertical)
-                .lineLimit(1...6)
-                .focused($typing)
-                .font(H.mono(15)).foregroundStyle(H.fg).tint(H.accent)
-                .padding(.horizontal, 12).padding(.vertical, 11)
-                .background(H.surface).overlay(Rectangle().stroke(H.border, lineWidth: 1))
-                .disabled(!enabled)
-            actionButton
-        }
-        .padding(12)
-    }
-    @ViewBuilder private var actionButton: some View {
-        let hasContent: Bool = !input.trimmingCharacters(in: .whitespaces).isEmpty || attachments.contains { $0.fileId != nil }
-        if serverBusy && !hasContent {
-            HButton("", icon: "stop.fill") { Task { _ = try? await store.assistant("POST", "/stop"); await load() } }
-        } else {
-            HButton("", icon: "paperplane.fill", primary: true, enabled: enabled && !uploading && !sending && hasContent) { send(input) }
-        }
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                Button { dismiss() } label: { Image(systemName: "chevron.left").font(.system(size: 18, weight: .medium)).foregroundStyle(H.fg).frame(width: 44, height: 44) }
-                T("Assistant", 18, bold: true)
-                Spacer()
-                // Puts the keyboard away (dragging the list down does too).
-                if typing {
-                    Button { typing = false } label: { Image(systemName: "keyboard.chevron.compact.down").font(.system(size: 17)).foregroundStyle(H.muted).frame(width: 40, height: 44) }
-                }
-                if let p = contextPercent { Button { usageOpen = true } label: { ContextMeter(percent: p) }.buttonStyle(.plain) }
-                // Who answers: opens the AI settings.
-                Button { settingsOpen = true } label: {
-                    HStack(spacing: 3) {
-                        T(engineLabel, 12, H.muted, lines: 1).frame(maxWidth: 150, alignment: .trailing)
-                        Image(systemName: "chevron.down").font(.system(size: 10)).foregroundStyle(H.muted)
-                    }.padding(.horizontal, 6).frame(height: 44)
-                }
-                if !shown.isEmpty && !busy {
-                    HButton("New") { Task { _ = try? await store.assistant("POST", "/new"); pending = nil; await load() } }
+        VStack(alignment: .leading, spacing: 8) {
+            if !attachments.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(attachments) { attachment in
+                            AttachmentChip(name: attachment.name, mime: attachment.mime, note: attachment.error ?? (attachment.fileId == nil ? "Uploading…" : nil)) {
+                                attachments.removeAll { $0.id == attachment.id }
+                            }
+                        }
+                    }
                 }
             }
-            .padding(.horizontal, 8)
+            HStack(alignment: .bottom, spacing: 8) {
+                Menu {
+                    Button { importing = true } label: { Label("Files", systemImage: "doc") }
+                    PhotosPicker(selection: $photoItems, matching: .images) { Label("Photos", systemImage: "photo") }
+                    Button { driveOpen = true; loadDrive() } label: { Label("From Drive", systemImage: "externaldrive") }
+                    if UIPasteboard.general.hasImages { Button("Paste image") { pasteImage() } }
+                } label: { Image(systemName: "plus").foregroundStyle(H.muted).frame(width: 44, height: 44) }
+                .disabled(!enabled).accessibilityLabel("Attach")
+                ComposerInput(text: $input, height: $composerHeight, enabled: enabled,
+                              placeholder: serverBusy ? "Queue a message…" : "Ask Hourglass…",
+                              send: { send(input) }, editLast: editLast, pasteImage: pasteImage)
+                    .frame(height: composerHeight)
+                actionButton
+            }
+        }
+        .padding(8).background(H.surface)
+        .overlay(Rectangle().stroke(typing ? H.faint : H.border, lineWidth: 1))
+        .padding(.horizontal, 16).padding(.top, 8)
+    }
+    private func editLast() {
+        guard let last = messages(chat).last(where: { $0["role"] as? String == "user" }), !serverBusy else { return }
+        startEdit(key(last), last["text"] as? String ?? "")
+    }
+    private func pasteImage() {
+        guard let image = UIPasteboard.general.image, let data = image.pngData() else { return }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        do { try data.write(to: url); attach([(url, "Pasted image.png")]) }
+        catch { problem = error.localizedDescription }
+    }
+    @ViewBuilder private var actionButton: some View {
+        let hasContent = !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachments.contains { $0.fileId != nil }
+        HStack(spacing: 4) {
+            if serverBusy && hasContent {
+                Menu {
+                    Button("Queue after this reply") { send(input) }
+                    Button("Send now · steer at next step") { send(input, steer: true) }
+                } label: { Image(systemName: "arrow.up").foregroundStyle(.white).frame(width: 42, height: 42).background(H.accent) }
+                .disabled(!enabled || uploading || sending).accessibilityLabel("Send message")
+            } else if !serverBusy {
+                Button { send(input) } label: { Image(systemName: "arrow.up").foregroundStyle(.white).frame(width: 42, height: 42).background(H.accent) }
+                    .disabled(!enabled || uploading || sending || !hasContent).opacity(hasContent ? 1 : 0.4).accessibilityLabel("Send message")
+            }
+            if serverBusy {
+                Button { Task { _ = try? await store.assistant("POST", "/stop"); await load() } } label: {
+                    Image(systemName: "stop.fill").foregroundStyle(H.fg).frame(width: 42, height: 42).background(H.surface3)
+                }.accessibilityLabel("Stop reply")
+            }
+        }.buttonStyle(PhonePressStyle())
+    }
 
+    private var header: some View {
+        PageHeader(title: "Assistant") {
+            if let percent = contextPercent {
+                Button { usageOpen = true } label: { ContextMeter(percent: percent) }.buttonStyle(.plain).accessibilityLabel("Context usage")
+            }
+            Chip(text: busy ? "Working" : problem != nil ? "Error" : "Idle", tint: busy || problem != nil ? H.accentInk : H.faint)
+            Menu {
+                Button("New chat", systemImage: "plus") {
+                    Task { _ = try? await store.assistant("POST", "/new"); pending = nil; input = ""; attachments = []; visibleLimit = 60; await load() }
+                }.disabled(busy)
+                Button("Assistant settings", systemImage: "slider.horizontal.3") { settingsOpen = true }
+                Button("Usage", systemImage: "chart.bar") { usageOpen = true }
+            } label: { Image(systemName: "ellipsis").foregroundStyle(H.muted).frame(width: 44, height: 44) }
+            HeaderAction(icon: "gearshape", label: "Settings") { sheets.settings = true }
+        }
+    }
+
+    private var transcript: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    if shown.count > visibleLimit {
+                        HButton("Earlier messages") { visibleLimit += 60 }
+                    }
+                    ForEach(Array(shown.suffix(visibleLimit)), id: \.messageID) { message in
+                        let id = key(message)
+                        let index = messages(chat).firstIndex { key($0) == id } ?? messages(chat).count
+                        Message(m: message, opener: opener, now: now, stepsShown: openSteps.contains(id),
+                                canShowSteps: !(serverBusy && id == current.map(key)),
+                                onAction: { id, decision in Task { do { _ = try await store.assistantActionDecision(id, decision); await load() } catch { problem = error.localizedDescription } } },
+                                onToggleSteps: { withAnimation(PhoneMotion.row) { if openSteps.contains(id) { openSteps.remove(id) } else { openSteps.insert(id) } } },
+                                onQuote: quote, actions: actions(for: index, message))
+                            .modifier(Rise(animate: ready && !seen.contains(id)))
+                            .onAppear { seen.insert(id) }.id(id)
+                    }
+                    queueRows
+                    Color.clear.frame(height: 1).id("end")
+                }.padding(16)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentSize.height - geometry.visibleRect.maxY < 72
+            } action: { _, nearBottom in atBottom = nearBottom }
+            .onChange(of: shown.count) { _, _ in if atBottom { proxy.scrollTo("end", anchor: .bottom) } }
+            .onChange(of: (shown.last?["text"] as? String)?.count ?? 0) { _, _ in if atBottom { proxy.scrollTo("end", anchor: .bottom) } }
+            .onAppear { proxy.scrollTo("end", anchor: .bottom) }
+            .overlay(alignment: .bottom) {
+                if !atBottom { HButton("↓ New messages") { atBottom = true; proxy.scrollTo("end", anchor: .bottom) }.background(H.surface2).padding(8) }
+            }
+        }
+    }
+    var body: some View {
+        VStack(spacing: 0) {
+            header
             if shown.isEmpty {
                 // Scrolls when the keyboard leaves less room than it needs; otherwise
                 // centred. Without this the page overflowed with the keyboard up: the
@@ -384,61 +445,25 @@ struct AssistantView: View {
                 .scrollDismissesKeyboard(.interactively)
                 }
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 14) {
-                            ForEach(shown.indices, id: \.self) { i in
-                                let m = shown[i]
-                                let k = key(m)
-                                Message(m: m, opener: opener, now: now, stepsShown: openSteps.contains(k),
-                                        canShowSteps: !(serverBusy && i == messages(chat).count - 1),
-                                        onAction: { id, decision in Task { do { _ = try await store.assistantActionDecision(id, decision); await load() } catch { problem = error.localizedDescription } } },
-                                        onToggleSteps: { withAnimation(.easeOut(duration: 0.2)) { if openSteps.contains(k) { openSteps.remove(k) } else { openSteps.insert(k) } } },
-                                        onQuote: quote, actions: actions(for: i, m))
-                                    .modifier(Rise(animate: ready && !seen.contains(k)))
-                                    .onAppear { seen.insert(k) }
-                                    .id(k)
-                            }
-                            queueRows
-                            if busy { Working(current: current, now: now, showSteps: $showSteps).transition(.opacity.combined(with: .move(edge: .bottom))) }
-                            Color.clear.frame(height: 1).id("end")
-                        }
-                        .padding(.horizontal, 16).padding(.vertical, 8)
-                    }
-                    .scrollDismissesKeyboard(.interactively)
-                    .onChange(of: shown.count) { _, _ in withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
-                    .onChange(of: ((shown.last?["text"] as? String)?.count ?? 0) + ((current?["steps"] as? [Any])?.count ?? 0)) { _, _ in withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
-                    .onAppear { proxy.scrollTo("end", anchor: .bottom) }
-                }
+                transcript
             }
 
             if let problem { T(problem, 13, H.accent).padding(.horizontal, 16).padding(.vertical, 4) }
             if let notice { T(notice, 12, H.teal).padding(.horizontal, 16).padding(.vertical, 2) }
             if let quota { T(quotaLine(quota), 11, H.faint).padding(.horizontal, 16).padding(.vertical, 2) }
 
-            // Attached, waiting to be sent
-            if !attachments.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(attachments) { a in
-                            AttachmentChip(name: a.name, mime: a.mime, note: a.error ?? (a.fileId == nil ? "Uploading…" : nil)) { attachments.removeAll { $0.id == a.id } }
-                        }
-                    }
-                    .padding(.horizontal, 12).padding(.top, 6)
-                }
-            }
-
-            modeBar
-            if mode == "dangerous" { T("⚠ Changes apply immediately", 11, H.accent).padding(.horizontal, 14) }
-            if mode == "plan" { T("Plan: it reads and plans, nothing is changed", 11, H.muted).padding(.horizontal, 14) }
+            if busy { Working(current: current, now: now, showSteps: $showSteps).padding(.horizontal, 16).padding(.top, 8) }
+            if mode == "dangerous" { T("Changes apply immediately", 12, H.accentInk).padding(.horizontal, 16) }
+            if mode == "plan" { T("Plan · reads and plans without changing data", 12, H.muted).padding(.horizontal, 16) }
             if editing != nil { editBar }
             composer
+            modeBar
         }
         .background(H.bg)
         .toolbar(.hidden, for: .navigationBar)
         .quickLookPreview($opener.url)
         .fullScreenCover(item: $opener.viewing) { set in MediaViewer(set: set, opener: opener).environmentObject(store) }
-        .fullScreenCover(isPresented: $settingsOpen) { AssistantSettingsSheet(onSaved: { Task { await load() } }).environmentObject(store) }
+        .sheet(isPresented: $settingsOpen) { AssistantSettingsSheet(onSaved: { Task { await load() } }).environmentObject(store) }
         .modifier(PickerAndDraft(modelOpen: $modelOpen, usageOpen: $usageOpen, input: $input, draftKey: draftKey,
                                  onPicked: { Task { await load() } }, onChangeAI: openSettingsAfterPicker))
         .sheet(isPresented: $driveOpen) {
@@ -562,17 +587,18 @@ private struct Message: View {
                         .onTapGesture { if let id = f["id"] as? String, let row = store.file(id) { opener.open(row, store) } }
                 }
                 HStack {
-                    Spacer(minLength: 48)
+                    Spacer(minLength: 64)
                     T(text, 15)
-                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .padding(.horizontal, 16).padding(.vertical, 12)
                         .background(H.surface2).overlay(Rectangle().stroke(H.border, lineWidth: 1))
                         .contextMenu { copyMenu(text) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
+            if m["steer"] as? Bool == true { T("Steering · seen at the next step", 12, H.accentInk).frame(maxWidth: .infinity, alignment: .trailing) }
         } else {
             HStack(alignment: .top, spacing: 12) {
-                Rectangle().fill(H.accent).frame(width: 3)
+
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array((m["tools"] as? [[String: Any]] ?? []).enumerated()), id: \.offset) { _, t in
                         ToolRow(tool: t)
@@ -588,7 +614,22 @@ private struct Message: View {
                     if let usage = m["usage"] as? [String: Any], !Self.usageCaption(usage).isEmpty {
                         T(Self.usageCaption(usage), 10, H.faint)
                     }
-                    if let e = m["error"] as? String, !e.isEmpty { T(e, 13, H.accent) }
+                    if let error = m["error"] as? String, !error.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            T(error, 13, H.accentInk)
+                            if let reset = assistantNumber(m["error_resets_at"]) { T(quotaLine(["resets_at": reset]), 12, H.muted) }
+                            if actions.canRetry { HButton("Retry", icon: "arrow.clockwise") { actions.onRetry() } }
+                        }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(H.accent.opacity(0.14)).overlay(Rectangle().stroke(H.accent, lineWidth: 1))
+                    }
+                    if !text.isEmpty {
+                        HStack(spacing: 16) {
+                            Button("Copy") { UIPasteboard.general.string = Self.plain(text) }
+                            Button("Quote") { onQuote(text) }
+                            if actions.canRetry { Button("Retry", action: actions.onRetry) }
+                            if actions.canUndo { Button("Undo", action: actions.onUndo) }
+                        }.font(H.mono(12)).foregroundStyle(H.faint).buttonStyle(.plain).frame(minHeight: 36)
+                    }
                     // How it got there.
                     if canShowSteps, let steps = m["steps"] as? [[String: Any]], !steps.isEmpty {
                         let model = (m["model"] as? String).map { " · " + $0.replacingOccurrences(of: "opencode/", with: "") } ?? ""
@@ -616,10 +657,10 @@ private struct PickerAndDraft: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .fullScreenCover(isPresented: $modelOpen) {
+            .sheet(isPresented: $modelOpen) {
                 ModelPickerSheet(onPicked: onPicked, onChangeAI: onChangeAI).environmentObject(store)
             }
-            .fullScreenCover(isPresented: $usageOpen) { AssistantUsageSheet().environmentObject(store) }
+            .sheet(isPresented: $usageOpen) { AssistantUsageSheet().environmentObject(store) }
             .onAppear { if input.isEmpty { input = UserDefaults.standard.string(forKey: draftKey) ?? "" } }
             .onChange(of: input) { _, value in
                 if value.isEmpty { UserDefaults.standard.removeObject(forKey: draftKey) } else { UserDefaults.standard.set(value, forKey: draftKey) }
@@ -803,8 +844,8 @@ private struct AssistantActionCard: View {
             T(info["summary"] as? String ?? "Action", 12, H.fg)
             if (info["status"] as? String) == "pending" {
                 HStack(spacing: 8) {
-                    HButton("Apply", primary: true) { onAction(info["id"] as? String ?? "", "apply") }
-                    HButton("Skip") { onAction(info["id"] as? String ?? "", "skip") }
+                    HButton("Approve", primary: true) { onAction(info["id"] as? String ?? "", "apply") }
+                    HButton("Decline") { onAction(info["id"] as? String ?? "", "skip") }
                 }
             } else { T((info["status"] as? String ?? "").uppercased(), 10, H.muted) }
         }.padding(10).background(H.surface).overlay(Rectangle().stroke((info["status"] as? String) == "pending" ? H.accent : H.border, lineWidth: 1))
@@ -846,12 +887,13 @@ struct AttachmentChip: View {
 
 // A message new on screen rises in, once.
 private struct Rise: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let animate: Bool
     @State private var shown = false
     func body(content: Content) -> some View {
         content
-            .opacity(animate && !shown ? 0 : 1)
-            .offset(y: animate && !shown ? 16 : 0)
+            .opacity(animate && !shown && !reduceMotion ? 0 : 1)
+            .offset(y: animate && !shown && !reduceMotion ? 10 : 0)
             .onAppear { if animate { withAnimation(.easeOut(duration: 0.3)) { shown = true } } }
     }
 }
@@ -860,6 +902,7 @@ private struct Rise: ViewModifier {
 struct ToolLine: View {
     let label: String
     let status: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var spin = false
     var body: some View {
         let done = status == "completed" || status == "error"
@@ -867,49 +910,48 @@ struct ToolLine: View {
             Image(systemName: status == "completed" ? "checkmark" : status == "error" ? "xmark" : "arrow.triangle.2.circlepath")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(status == "completed" ? H.teal : status == "error" ? H.accent : H.muted)
-                .rotationEffect(.degrees(!done && spin ? 360 : 0))
+                .rotationEffect(.degrees(!done && spin && !reduceMotion ? 360 : 0))
                 .animation(done ? .default : .linear(duration: 1.2).repeatForever(autoreverses: false), value: spin)
                 .contentTransition(.symbolEffect(.replace))
-                .symbolEffect(.bounce, value: done)
+                
             T(label, 13, H.muted)
         }
         .onAppear { spin = true }
     }
 }
 
-// While it works: three dots bouncing in turn, the seconds, and its steps live.
+// Metro's live status is separate from the transcript, just above the composer.
 private struct Working: View {
     let current: [String: Any]?
     let now: Date
     @Binding var showSteps: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var phase
     var body: some View {
         let tools = current?["tools"] as? [[String: Any]] ?? []
-        let running = tools.reversed().first { ($0["status"] as? String) == "running" }
-        let toolName = (running?["tool"] as? String ?? "").lowercased()
-        let verb = toolName.range(of: "read|get|list", options: .regularExpression) != nil ? "Reading" : toolName.range(of: "search|find", options: .regularExpression) != nil ? "Searching" : toolName.range(of: "edit|write|move|add|update|set|remove|delete|restore", options: .regularExpression) != nil ? "Editing" : running == nil ? "Simmering" : "Running"
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 12) {
-                TimelineView(.animation) { tl in
-                    let t = tl.date.timeIntervalSinceReferenceDate
-                    HStack(spacing: 5) {
-                        ForEach(0..<3, id: \.self) { i in
-                            let phase = (t - Double(i) * 0.14).truncatingRemainder(dividingBy: 1.2)
-                            let y = phase < 0.22 ? -6 * phase / 0.22 : phase < 0.48 ? -6 * (1 - (phase - 0.22) / 0.26) : 0
-                            Circle().fill([H.accent, H.orange, H.gold][i]).frame(width: 7, height: 7).offset(y: y)
-                        }
-                    }.frame(height: 14)
+        let running = tools.last { $0["status"] as? String == "running" }
+        let streaming = !(current?["text"] as? String ?? "").isEmpty
+        let status = running?["label"] as? String ?? (streaming ? "Writing…" : "Simmering…")
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                TimelineView(.animation(paused: reduceMotion || phase != .active)) { timeline in
+                    let frames = ["✦", "✧", "✶", "✧"]
+                    T(frames[reduceMotion ? 0 : Int(timeline.date.timeIntervalSinceReferenceDate * 4) % frames.count], 17, H.accentInk)
+                }.frame(width: 20)
+                Button { withAnimation(PhoneMotion.row) { showSteps.toggle() } } label: { T(status, 13, H.muted, lines: 1) }.buttonStyle(.plain)
+                Spacer(minLength: 0)
+                if let started = assistantNumber(current?["time"]) {
+                    T("\(max(0, Int(now.timeIntervalSince1970 - started / 1000))) s", 12, H.faint)
                 }
-                let secs: String = {
-                    guard let started = (current?["time"] as? Double) ?? (current?["time"] as? Int).map(Double.init), started > 0 else { return "" }
-                    return " \(max(0, Int((now.timeIntervalSince1970 * 1000 - started) / 1000))) s"
-                }()
-                T(verb + "…" + secs, 13, H.muted)
-                if current != nil {
-                    Button { withAnimation(.easeOut(duration: 0.2)) { showSteps.toggle() } } label: { T((showSteps ? "▴ " : "▾ ") + (showSteps ? "Simmering" : "What it's doing") + secs, 12, H.faint) }
+                if let usage = current?["usage"] as? [String: Any], let tokens = assistantNumber(usage["output_tokens"]) {
+                    T("\(Int(tokens)) tok", 12, H.faint)
                 }
             }
             if showSteps, let steps = current?["steps"] as? [[String: Any]], !steps.isEmpty { StepList(steps: steps) }
         }
-        .padding(.leading, 14)
     }
+}
+
+private extension Dictionary where Key == String, Value == Any {
+    var messageID: String { self["id"] as? String ?? self["text"] as? String ?? "" }
 }

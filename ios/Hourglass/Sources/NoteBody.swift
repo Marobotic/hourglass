@@ -191,15 +191,15 @@ struct NoteBodyView: View {
                 case .picture(let name, let id): NotePicture(id: id, name: name, open: open)
                 case .file(let name, let id): FileChip(name: name) { if let f = store.file(id) { open(f) } }
                 case .gap: Spacer().frame(height: 4)
-                case .heading(let level, let t): Text(inlineMd(t)).font(H.mono(level == 1 ? 24 : level == 2 ? 20 : 17, bold: true)).foregroundStyle(H.fg)
-                case .bullet(let indent, let t): HStack(alignment: .top, spacing: 0) { T("•  ", 15, H.muted); Text(inlineMd(t)).font(H.mono(15)).foregroundStyle(H.fg) }.padding(.leading, CGFloat(indent * 6))
-                case .numbered(let indent, let n, let t): HStack(alignment: .top, spacing: 0) { T(n + " ", 15, H.muted); Text(inlineMd(t)).font(H.mono(15)).foregroundStyle(H.fg) }.padding(.leading, CGFloat(indent * 6))
+                case .heading(let level, let t): Text(inlineMd(t)).font(H.sans(level == 1 ? 24 : level == 2 ? 20 : 17, bold: true)).foregroundStyle(H.fg)
+                case .bullet(let indent, let t): HStack(alignment: .top, spacing: 0) { T("•  ", 15, H.muted); Text(inlineMd(t)).font(H.sans(15)).foregroundStyle(H.fg) }.padding(.leading, CGFloat(indent * 6))
+                case .numbered(let indent, let n, let t): HStack(alignment: .top, spacing: 0) { T(n + " ", 15, H.muted); Text(inlineMd(t)).font(H.sans(15)).foregroundStyle(H.fg) }.padding(.leading, CGFloat(indent * 6))
                 case .task(let indent, let done, let t): TaskRow(done: done, text: t, toggle: onToggle.map { f in { f(index) } }).padding(.leading, CGFloat(indent * 6))
-                case .text(let t): Text(inlineMd(t)).font(H.mono(15)).foregroundStyle(H.fg)
+                case .text(let t): Text(inlineMd(t)).font(H.sans(15)).foregroundStyle(H.fg)
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading).lineSpacing(8).textSelection(.enabled)
     }
 }
 
@@ -293,7 +293,7 @@ private struct TaskRow: View {
             }
             .buttonStyle(.plain)
             .disabled(toggle == nil)
-            Text(inlineMd(text)).font(H.mono(15)).foregroundStyle(done ? H.muted : H.fg).strikethrough(done)
+            Text(inlineMd(text)).font(H.sans(15)).foregroundStyle(done ? H.muted : H.fg).strikethrough(done)
         }
     }
 }

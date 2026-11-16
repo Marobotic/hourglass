@@ -11,6 +11,7 @@ struct HourglassApp: App {
             Group { if store.signedIn { RootView() } else { LoginView() } }
                 .environmentObject(store)
                 .preferredColorScheme(.dark)
+                .tint(H.accent).font(H.mono(14)).scrollIndicators(.hidden).modifier(MotionPolicy())
                 .onAppear { ReminderActions.register(); Notifications.requestPermission(); AlarmKitScheduler.requestPermission(); Notifications.reschedule(store) }
                 .task { while !Task.isCancelled { await store.syncSoon(); try? await Task.sleep(nanoseconds: 30_000_000_000) } }
                 // While an alarm rings with the app open, hold GET /api/ring/watch for instant stop,
@@ -65,102 +66,74 @@ final class Sheets: ObservableObject {
     @Published var alarm = false
     @Published var reminder: ReminderDraft?
     @Published var settings = false
+    @Published var noteSearch = false
 }
 
 struct EventDraft: Identifiable { let id = UUID(); var event: Event?; var date: String?; var course: String?; var weekly = false }
 struct CourseDraft: Identifiable { let id = UUID(); var course: Course? }
 
 struct RootView: View {
-    // Five: more did not fit a phone. Related pages share a tab and a
-    // switcher at its top.
-    static let tabs = [("Now", "clock"), ("Schedule", "calendar"), ("Notes", "note.text"), ("Drive", "folder"), ("Time", "alarm")]
+    static let tabs = [("Now", "clock"), ("Schedule", "calendar"), ("Notes", "note.text"), ("Time", "alarm"), ("Ask", "sparkles")]
     @EnvironmentObject var store: Store
     @StateObject private var sheets = Sheets()
     @State private var path: [Route] = []
     @State private var tab = 0
-    @State private var scheduleSub = 0
+    @State private var notesSub = 0
     @State private var timeSub = 0
+    @State private var attendance = false
+    @State private var newOpen = false
+    @State private var customTimer = false
+    @State private var timerMinutes = "25"
     @StateObject private var update = UpdateCheck()
+    @Namespace private var tabIndicator
 
     var body: some View {
         NavigationStack(path: $path) {
-            // Six tabs: a square bar of our own (the system one folds the
-            // sixth into "More").
             VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    PixelLogo(cell: 2.6, alive: true)
-                    T("Hourglass", 18, bold: true)
-                    Spacer()
-                    Button { path.append(.assistant) } label: {
-                        Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 18)).foregroundStyle(H.muted).frame(width: 44, height: 44)
-                    }
-                    Button { sheets.settings = true } label: {
-                        Image(systemName: "gearshape").font(.system(size: 19)).foregroundStyle(H.muted).frame(width: 44, height: 44)
+                if tab != 4 {
+                    PageHeader(title: tab == 0 ? "Hourglass" : RootView.tabs[tab].0, logo: tab == 0) {
+                        if tab == 2 && notesSub == 0 { HeaderAction(icon: "magnifyingglass", label: "Search notes") { sheets.noteSearch.toggle() } }
+                        if tab == 1 {
+                            HeaderAction(icon: "checklist", label: "Attendance") { attendance = true }
+                        }
+                        HeaderAction(icon: "gearshape", label: "Settings") { sheets.settings = true }
                     }
                 }
-                .padding(.leading, 18).padding(.trailing, 8).padding(.top, 4)
-                // A newer build is on marobotic.dev: SideStore installs it.
                 if let v = update.version {
                     Button { update.open() } label: {
-                        HStack(spacing: 0) {
-                            T("Hourglass \(v) is ready. Update it in SideStore  →", 13)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 18).padding(.vertical, 10)
-                        .background(H.teal.opacity(0.18))
-                    }
-                    .buttonStyle(.plain)
+                        T("Hourglass \(v) is ready · Update in SideStore →", 12, H.teal)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                            .background(H.teal.opacity(0.16))
+                    }.buttonStyle(.plain)
                 }
-                Group {
-                    switch tab {
-                    case 0: NowView(path: $path)
-                    case 1:
-                        VStack(spacing: 0) {
-                            SubTabs(items: ["Week", "Attendance"], selected: $scheduleSub)
-                            if scheduleSub == 0 { ScheduleView() } else { AttendanceView() }
-                        }
-                    case 2: NotesView(path: $path)
-                    case 3: DriveView()
-                    default:
-                        VStack(spacing: 0) {
-                            SubTabs(items: ["Alarms", "Reminders", "Timers", "Clock"], selected: $timeSub)
-                            switch timeSub {
-                            case 0: TimeView()
-                            case 1: RemindersView()
-                            case 2: TimersView()
-                            default: ClockView()
-                            }
-                        }
-                    }
+                ZStack(alignment: .bottomTrailing) {
+                    page.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .id(tab).transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .identity))
+                    if tab < 3 { Fab(icon: "plus") { newOpen = true }.accessibilityLabel("New") }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // The tab you go to rises in.
-                .id(tab)
-                .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 14)), removal: .opacity))
-                .animation(.easeOut(duration: 0.3), value: tab)
                 HStack(spacing: 0) {
-                    ForEach(Array(RootView.tabs.enumerated()), id: \.offset) { i, t in
-                        let on = tab == i
-                        Button { tab = i } label: {
+                    ForEach(Array(Self.tabs.enumerated()), id: \.offset) { i, item in
+                        Button { withAnimation(PhoneMotion.page) { tab = i } } label: {
                             VStack(spacing: 4) {
-                                Rectangle().fill(on ? H.accent : .clear).frame(width: 28, height: 2)
-                                Image(systemName: t.1).font(.system(size: 18)).foregroundStyle(on ? H.fg : H.muted).frame(height: 22)
-                                Text(t.0).font(H.mono(10, bold: on)).foregroundStyle(on ? H.fg : H.muted).lineLimit(1)
+                                ZStack {
+                                    Color.clear
+                                    if tab == i { Rectangle().fill(H.accent).matchedGeometryEffect(id: "tab", in: tabIndicator) }
+                                }.frame(width: 24, height: 2)
+                                Image(systemName: item.1).font(.system(size: 18)).frame(height: 24)
+                                T(item.0, 12, tab == i ? H.fg : H.muted, bold: tab == i)
                             }
-                            .frame(maxWidth: .infinity).padding(.bottom, 6)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
+                            .foregroundStyle(tab == i ? H.fg : H.muted)
+                            .frame(maxWidth: .infinity).frame(height: 64).contentShape(Rectangle())
+                        }.buttonStyle(PhonePressStyle()).accessibilityAddTraits(tab == i ? .isSelected : [])
                     }
                 }
                 .background(H.surface.ignoresSafeArea(edges: .bottom))
+                .overlay(alignment: .top) { Rectangle().fill(H.border).frame(height: 1) }
             }
             .task { await update.check() }
-            // Our own header: iOS 26 wraps toolbar items in round glass
-            // bubbles, which clipped the name.
             .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: Route.self) { r in
-                switch r {
+            .navigationDestination(for: Route.self) { route in
+                switch route {
                 case .note(let id): NoteView(id: id)
                 case .course(let id): NotesView(path: $path, sel: id)
                 case .assistant: AssistantView()
@@ -168,19 +141,58 @@ struct RootView: View {
             }
             .background(H.bg)
         }
-        // Above the tab bar (or the bottom of a page): the upload panel.
-        .overlay(alignment: .bottom) { UploadPanel().padding(.bottom, path.isEmpty ? 58 : 4) }
+        .overlay(alignment: .bottom) { UploadPanel().padding(.bottom, path.isEmpty ? 68 : 4) }
         .overlay { BurstLayer() }
         .environmentObject(sheets)
-        .sheet(item: $sheets.event) { d in EventSheet(draft: d).environmentObject(store) }
-        .sheet(item: $sheets.course) { d in CourseSheet(draft: d, path: $path).environmentObject(store) }
-        .sheet(item: $sheets.session) { o in SessionSheet(occ: o, path: $path).environmentObject(store).environmentObject(sheets) }
+        .sheet(item: $sheets.event) { EventSheet(draft: $0).environmentObject(store) }
+        .sheet(item: $sheets.course) { CourseSheet(draft: $0, path: $path).environmentObject(store) }
+        .sheet(item: $sheets.session) { SessionSheet(occ: $0, path: $path).environmentObject(store).environmentObject(sheets) }
         .sheet(isPresented: $sheets.alarm) { AlarmSheet().environmentObject(store) }
-        .sheet(item: $sheets.reminder) { d in ReminderSheet(draft: d).environmentObject(store) }
+        .sheet(item: $sheets.reminder) { ReminderSheet(draft: $0).environmentObject(store) }
         .sheet(isPresented: $sheets.settings) { SettingsSheet().environmentObject(store) }
+        .sheet(isPresented: $attendance) { SheetFrame(title: "Attendance") { AttendanceView() }.environmentObject(store) }
+        .sheet(isPresented: $newOpen) {
+            SheetFrame(title: "New") {
+                HButton("Note", icon: "note.text") { newOpen = false; path.append(.note(store.addNote(course: nil, date: nil, event: nil).id)) }
+                HButton("Event", icon: "calendar") { newOpen = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { sheets.event = EventDraft(date: Dates.today()) } }
+                HButton("Course", icon: "graduationcap") { newOpen = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { sheets.course = CourseDraft() } }
+                HButton("Alarm", icon: "alarm") { newOpen = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { sheets.alarm = true } }
+                HButton("Timer", icon: "timer") { newOpen = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { customTimer = true } }
+            }.presentationDetents([.medium])
+        }
+        .sheet(isPresented: $customTimer) {
+            SheetFrame(title: "New timer") {
+                Field(label: "Minutes", text: $timerMinutes).keyboardType(.numberPad)
+                HButton("Start timer", primary: true, enabled: (Int(timerMinutes) ?? 0) > 0) {
+                    store.startTimer(seconds: (Int(timerMinutes) ?? 25) * 60, label: ""); customTimer = false; tab = 3; timeSub = 1
+                }
+            }.presentationDetents([.medium])
+        }
+    }
+
+    @ViewBuilder private var page: some View {
+        switch tab {
+        case 0: NowView(path: $path)
+        case 1: ScheduleView()
+        case 2:
+            VStack(spacing: 0) {
+                SubTabs(items: ["Notes", "Drive"], selected: $notesSub)
+                if notesSub == 0 { NotesView(path: $path) } else { DriveView() }
+            }
+        case 3:
+            VStack(spacing: 0) {
+                SubTabs(items: ["Alarms", "Timers", "World clock", "Reminders"], selected: $timeSub)
+                switch timeSub {
+                case 0: TimeView()
+                case 1: TimersView()
+                case 2: ClockView()
+                default: RemindersView()
+                }
+            }
+        default: AssistantView()
+        }
     }
 }
-
 // A ticking clock for live countdowns.
 struct Ticking<Content: View>: View {
     @ViewBuilder var content: (Int64) -> Content
@@ -202,13 +214,13 @@ struct SubTabs: View {
                         T(label, 13, on ? H.fg : H.muted, bold: on, lines: 1)
                         Rectangle().fill(on ? H.accent : H.border).frame(height: 2)
                     }
-                    .padding(.top, 8)
+                    .padding(.top, 12)
                     .frame(maxWidth: .infinity)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 16)
     }
 }

@@ -69,7 +69,7 @@ struct ResultCard: View {
     }
 
     private var row: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 16) {
             art.frame(width: 64, height: 64)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {

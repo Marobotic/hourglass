@@ -61,6 +61,13 @@ import java.time.LocalDate
 @Composable
 fun SheetHost(nav: Nav, version: Int) {
     val s = nav.sheets
+    if (s.new) Sheet("New", { s.new = false }) {
+        HButton("Note", Modifier.fillMaxWidth()) { s.new = false; nav.openNote(nav.repo.addNote(null, LocalDate.now(nav.repo.zone), null)) }
+        HButton("Event", Modifier.fillMaxWidth()) { s.new = false; s.event = null to emptyMap() }
+        HButton("Course", Modifier.fillMaxWidth()) { s.new = false; s.course = true to null }
+        HButton("Alarm", Modifier.fillMaxWidth()) { s.new = false; s.alarm = true }
+        HButton("Timer", Modifier.fillMaxWidth()) { s.new = false; nav.stack.clear(); nav.tab = 3; nav.timeSub = 2 }
+    }
     s.event?.let { (ev, defaults) -> EventSheet(nav, ev, defaults) { s.event = null } }
     s.course?.let { (_, c) -> CourseSheet(nav, c) { s.course = null } }
     s.session?.let { SessionSheet(nav, it, version) { s.session = null } }
@@ -80,11 +87,13 @@ fun SheetHost(nav: Nav, version: Int) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Sheet(title: String, onDismiss: () -> Unit, subtitle: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = HColors.surface, dragHandle = null) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = HColors.surface, shape = RectangleShape, dragHandle = {
+        Box(Modifier.padding(12.dp).width(32.dp).height(4.dp).background(HColors.faint))
+    }) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    T(title, 20, bold = true)
+                    T(title, 17, bold = true)
                     if (subtitle != null) T(subtitle, 12, HColors.muted)
                 }
                 IconButton(onDismiss) { Icon(Icons.Outlined.Close, "Close", tint = HColors.muted) }
@@ -99,9 +108,9 @@ fun <T> Segmented(options: List<Pair<String, T>>, value: T, onChange: (T) -> Uni
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for ((label, v) in options) {
             val on = v == value
-            Box(Modifier.clip(RectangleShape).background(if (on) HColors.surface2 else Color.Transparent)
-                .border(1.dp, if (on) HColors.faint else HColors.border, RectangleShape).clickable { onChange(v) }.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                T(label, 13, if (on) HColors.fg else HColors.muted)
+            Box(Modifier.height(44.dp).clip(RectangleShape).background(if (on) HColors.accent.copy(alpha = 0.2f) else Color.Transparent)
+                .border(1.dp, if (on) HColors.accent else HColors.border, RectangleShape).clickable { onChange(v) }.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                T(label, 13, if (on) HColors.accentInk else HColors.muted)
             }
         }
     }

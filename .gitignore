@@ -17,3 +17,7 @@ android/app/hourglass.json.tmp
 tools/qmltest-live/devstack.js
 server/calls.jsonl
 android/.kotlin/
+desktop/dist/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+desktop/test-results/

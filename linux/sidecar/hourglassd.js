@@ -6,6 +6,7 @@
 //   data:   ~/.local/share/hourglass/         (Windows: %LOCALAPPDATA%\Hourglass)
 //   config.json: { "server": "https://...", "token": "..." }
 import { createServer } from "node:http";
+import { desktopExecutable, desktopCors } from "../../core/node/desktop-window.js";
 import { relayAssistantStream } from "./assistant-stream.js";
 import { createHash, randomBytes } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
@@ -771,26 +772,31 @@ async function driveRoutes(req, res, url, path) {
 const APP_ROOT = join(import.meta.dirname, "..");
 let ui = null;
 let showSeq = 0;
+const showWaiters = new Set();
+function waitForShow(since) {
+  if (since !== showSeq) return null;
+  return new Promise(resolve => {
+    const wake = () => { clearTimeout(timer); showWaiters.delete(wake); resolve(); };
+    const timer = setTimeout(wake, 25000);
+    showWaiters.add(wake);
+  });
+}
 
 function windowExe() {
-  for (const p of ["qt/bin/Hourglass.exe", "qt/bin/qml.exe", "qt/qml.exe"]) {
-    const f = join(APP_ROOT, p);
-    if (existsSync(f)) return f;
-  }
-  return null;
+  return desktopExecutable(APP_ROOT);
 }
 
 function openWindow() {
   showSeq++;
+  for (const wake of [...showWaiters]) wake();
   if (ui) return { started: false };
+  if (process.env.HOURGLASS_TEST_WINDOW === "1") return { started: true };
   const exe = windowExe();
-  if (!exe) return { error: "the Qt runtime is missing" };
-  // menus=native: Qt's own tray menu opens and Windows closes it at once (the app
-  // is not in the foreground); the native one stays up like any tray menu.
-  ui = spawn(exe, ["--apptype", "widget", "-platform", "windows:menus=native", "-I", join(APP_ROOT, "app"), join(APP_ROOT, "app", "Main.qml"), "--", "--port", String(PORT), "--token", TOKEN], {
+  if (!exe) return { error: "the Hourglass desktop shell is missing" };
+  ui = spawn(exe, [], {
     cwd: APP_ROOT,
     stdio: "ignore",
-    env: { ...process.env, QT_QUICK_CONTROLS_STYLE: "Basic" },
+    env: process.env,
   });
   const child = ui;
   child.on("error", (e) => { log(`window: ${e.message}`); if (ui === child) ui = null; });
@@ -871,8 +877,11 @@ if (WIN) {
 
 async function extra(req, res, url, path) {
   if (await driveRoutes(req, res, url, path)) return true;
-  if (WIN && path === "/api/window" && req.method === "GET") return json(res, 200, { show_seq: showSeq, open: !!ui }), true;
-  if (WIN && path === "/api/window/show" && req.method === "POST") {
+  if (path === "/api/window" && req.method === "GET") {
+    if (url.searchParams.has("since")) await waitForShow(Number(url.searchParams.get("since")));
+    return json(res, 200, { show_seq: showSeq, open: !!ui }), true;
+  }
+  if (path === "/api/window/show" && req.method === "POST") {
     const r = openWindow();
     return json(res, r.error ? 500 : 200, r), true;
   }
@@ -884,7 +893,7 @@ async function extra(req, res, url, path) {
     await installUpdate();
     return json(res, 200, { ok: true }), true;
   }
-  if (WIN && path === "/api/quit" && req.method === "POST") {
+  if (path === "/api/quit" && req.method === "POST") {
     json(res, 200, { ok: true });
     setTimeout(quitAll, 200);
     return true;
@@ -1001,6 +1010,7 @@ const handler = createHandler({ store, service, token: TOKEN, extra });
 const QT_UNREADABLE = new Set([407, 409, 410]);
 
 createServer((req, res) => {
+  if (desktopCors(req, res)) return;
   const writeHead = res.writeHead;
   res.writeHead = (status, ...rest) => writeHead.call(res, QT_UNREADABLE.has(status) ? 400 : status, ...rest);
   const url = new URL(req.url, "http://local");

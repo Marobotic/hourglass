@@ -25,10 +25,10 @@ struct NowView: View {
             let alarm = store.alarms.compactMap { a in Alarms.next(a, store.db.courses, store.db.events, clock).map { (a, $0) } }.min { $0.1 < $1.1 }
             let timer = store.timers.first { $0.state != "idle" }
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 24) {
                     VStack(alignment: .leading, spacing: 0) {
-                        T(Dates.long(today), 14, H.muted)
-                        T(Dates.clock(clock), 42, bold: true)
+                        T(Dates.long(today), 15, H.muted)
+                        T(Dates.clock(clock), 48, bold: true).contentTransition(.numericText())
                     }
                     hero(current, today, clock)
                     if !later.isEmpty {
@@ -39,9 +39,10 @@ struct NowView: View {
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         Text("NOTES FOR TODAY").font(H.mono(12, bold: true)).tracking(2).foregroundStyle(H.muted)
-                        if todays.isEmpty { T("Nothing yet. Notes you take in class show up here.", 13, H.faint) }
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], alignment: .leading, spacing: 8) {
+                        
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8)], alignment: .leading, spacing: 8) {
                             ForEach(todays) { n in noteCard(n, today).lively("note:\(n.id)", "\(n.updated_at)") }
+                            HButton("New note", icon: "plus") { path.append(.note(store.addNote(course: current?.first.course_id, date: current?.first.session, event: current?.first.event_id).id)) }
                         }
                     }
                     if let al = alarm {
@@ -57,7 +58,7 @@ struct NowView: View {
                         HStack(spacing: 8) { Image(systemName: "timer").foregroundStyle(H.accent); T(Dates.countdown(remain) + "  " + t.label, 14) }
                     }
                 }
-                .padding(20)
+                .padding(16)
             }
             .background(H.bg)
         }
@@ -80,13 +81,13 @@ struct NowView: View {
         let foot = [c.map { $0.name }, n.session_date == today ? "Today" : n.session_date.map { "Last class · " + Dates.short($0) }].compactMap { $0 }
         return VStack(alignment: .leading, spacing: 4) {
             if !n.title.isEmpty { T(n.title, 14, bold: true, lines: 1) }
-            if !n.body.isEmpty { Text(NoteFormat.plainText(n.body)).font(.system(size: 13)).foregroundStyle(H.fg.opacity(0.85)).lineLimit(4) }
+            if !n.body.isEmpty { Text(NoteFormat.plainText(n.body)).font(H.sans(14)).foregroundStyle(H.muted).lineLimit(2) }
             Text(foot.joined(separator: "  ·  ")).font(H.mono(11, bold: true)).foregroundStyle(tint ?? H.muted).lineLimit(1)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(tint.map { $0.opacity(0.14) } ?? H.surface)
-        .overlay(Rectangle().stroke(tint?.opacity(0.45) ?? H.border, lineWidth: 1))
+        .background(H.surface)
+        .overlay(Rectangle().stroke(H.border, lineWidth: 1))
         .contentShape(Rectangle())
         .onTapGesture { path.append(.note(n.id)) }
     }
@@ -94,25 +95,42 @@ struct NowView: View {
     @ViewBuilder
     private func hero(_ b: Block?, _ today: String, _ clock: Int64) -> some View {
         let live = b.map { clock >= $0.startMs } ?? false
-        Card(stripe: b.map { Color(hex: $0.first.color) } ?? H.border) {
-            Text(b == nil ? "DAY OFF" : live ? "NOW" : b!.first.date == today ? "NEXT" : "NEXT · " + Dates.short(b!.first.date).uppercased())
-                .font(H.mono(12, bold: true)).tracking(2).foregroundStyle(live ? H.accent : H.muted)
-            T(b?.first.title ?? "Heyyy, your day is off!", 26, bold: true).padding(.top, 8)
-            if b == nil && !store.courses.isEmpty { T("Nothing on today or in the next 12 hours.", 14, H.muted) }
-            if let b {
-                T(Dates.range(b.start, b.end) + (b.first.location.map { "   \($0)" } ?? ""), 18, bold: true).padding(.top, 6)
-                if let t = b.first.teacher { T(String(t.split(separator: ",").first ?? ""), 14, H.muted) }
-                T(live ? Dates.left((b.endMs - clock + 59_999) / 60_000) : "Starts " + Dates.relative((b.startMs - clock + 59_999) / 60_000), 14, live ? H.accent : H.muted).padding(.top, 4)
+        if let b {
+            Card(stripe: Color(hex: b.first.color)) {
+                HStack {
+                    Chip(text: live ? "Live · " + kindLabel(b.first.kind) : "Next", tint: live ? H.accentInk : H.muted)
+                    Spacer(minLength: 8)
+                    T(live ? Dates.left((b.endMs - clock + 59_999) / 60_000) : "in " + Dates.relative((b.startMs - clock + 59_999) / 60_000), 12, live ? H.accentInk : H.muted)
+                }
+                T(b.first.title, 28, bold: true).padding(.top, 12)
+                T([Dates.range(b.start, b.end), b.first.location, b.first.teacher].compactMap { $0 }.joined(separator: " · "), 14, H.muted).padding(.top, 8)
                 if b.first.course_id != nil {
                     HButton("Notes for this class", icon: "square.and.pencil", primary: true) {
-                        // This session's note when there is one, so a tap never makes a second.
                         if let n = Now.sessionNotes(store.notes, b.first).session.first { path.append(.note(n.id)) }
                         else { path.append(.note(store.addNote(course: b.first.course_id, date: b.first.session, event: b.first.event_id).id)) }
-                    }
-                    .padding(.top, 12)
+                    }.padding(.top, 16)
                 }
-            } else if store.courses.isEmpty {
-                HButton("Add a course", icon: "plus", primary: true) { sheets.course = CourseDraft() }.padding(.top, 12)
+                HStack {
+                    HButton("Mark attendance") { sheets.session = b.first }
+                    Spacer(minLength: 0)
+                    HeaderAction(icon: "ellipsis", label: "Session options") { sheets.session = b.first }
+                }.padding(.top, 8)
+                if live {
+                    GeometryReader { geometry in
+                        Rectangle().fill(H.surface3)
+                        Rectangle().fill(H.accent).frame(width: geometry.size.width * min(1, max(0, Double(clock - b.startMs) / Double(max(1, b.endMs - b.startMs)))))
+                    }.frame(height: 3).padding(.top, 12)
+                }
+            }
+            .modifier(LiveWash(active: live))
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                T("Nothing else today", 15, H.muted)
+                if let next = merge(store.occurrences(Dates.add(today, 1), Dates.add(today, 1)).filter { $0.mark != "off" }).first {
+                    T("Tomorrow · " + Dates.t(next.start) + " · " + next.first.title, 14, H.faint)
+                        .onTapGesture { sheets.session = next.first }
+                }
+                if store.courses.isEmpty { HButton("Add a course", icon: "plus") { sheets.course = CourseDraft() } }
             }
         }
     }
@@ -149,35 +167,37 @@ struct TimerCard: View {
     let t: HTimer
     let clock: Int64
     var big = false
-    @State private var playFrame = CGRect.zero
     var body: some View {
         let running = t.state == "running"
         let remain = store.timerLeft(t, clock)
-        Card(stripe: big ? (running ? H.accent : H.faint) : nil, live: ("timer:\(t.id)", "\(t.updated_at)")) {
+        Card(live: ("timer:\(t.id)", "\(t.updated_at)")) {
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    T(Dates.countdown(remain), big ? 34 : 22, running ? H.fg : H.muted, bold: true)
-                    T(t.label + (running ? "" : "  ·  paused"), 12, H.muted, lines: 1)
-                }
+                T(t.label, 15, bold: true)
                 Spacer()
-                // Starting it again: a little burst.
-                Button { if running { store.pause(t) } else { store.resume(t); Motion.shared.burst(in: playFrame) } } label: { Image(systemName: running ? "pause.fill" : "play.fill").foregroundStyle(H.fg).frame(width: 40, height: 40) }
-                    .burstAnchor($playFrame)
-                Button { store.stop(t) } label: { Image(systemName: "xmark").foregroundStyle(H.muted).frame(width: 40, height: 40) }
+                HeaderAction(icon: "trash", label: "Delete timer") { store.stop(t) }
             }
-            if big {
-                GeometryReader { g in
-                    ZStack(alignment: .leading) {
-                        Rectangle().fill(H.surface2)
-                        Rectangle().fill(H.accent).frame(width: g.size.width * min(1, max(0, Double(remain) / Double(max(1, t.duration_s)))))
-                    }
+            T(Dates.countdown(remain), big ? 64 : 28, running ? H.fg : H.muted, bold: true)
+                .contentTransition(.numericText()).minimumScaleFactor(0.5)
+                .frame(maxWidth: .infinity).padding(.vertical, 16)
+                .overlay {
+                    Rectangle().stroke(H.surface3, lineWidth: 3)
+                    Rectangle().trim(from: 0, to: min(1, max(0, Double(remain) / Double(max(1, t.duration_s)))))
+                        .stroke(H.accent, lineWidth: 3).animation(.easeOut(duration: 0.6), value: remain)
                 }
-                .frame(height: 4).padding(.top, 8)
-            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { controls(running) }
+                VStack(alignment: .leading, spacing: 8) { controls(running) }
+            }.padding(.top, 16)
         }
     }
+    @ViewBuilder private func controls(_ running: Bool) -> some View {
+        HButton(running ? "Pause" : "Resume", icon: running ? "pause.fill" : "play.fill", primary: true) {
+            if running { store.pause(t) } else { store.resume(t) }
+        }
+        HButton("+1 min") { store.addMinute(t) }
+        HButton("Reset") { store.restart(t) }
+    }
 }
-
 // MARK: - Schedule
 
 // Week: each day's merged blocks. Month: a grid; tap a day for its list.
@@ -185,6 +205,7 @@ struct ScheduleView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var sheets: Sheets
     @State private var month = false
+    @State private var day = true
     @State private var anchor = Dates.today()
     @State private var picked = Dates.today()
 
@@ -210,20 +231,41 @@ struct ScheduleView: View {
                             Button { anchor = month ? Dates.format(Dates.utc.date(from: DateComponents(year: y, month: m + 1, day: 1))!) : Dates.add(ws, 7) } label: { Image(systemName: "chevron.right").foregroundStyle(H.fg).frame(width: 36, height: 36) }
                         }
                         HStack(spacing: 6) {
-                            tab("Week", !month) { month = false }
+                            tab("Day", day && !month) { day = true; month = false }
+                            tab("Week", !day && !month) { day = false; month = false }
                             tab("Month", month) { month = true }
                             Spacer()
                             tab("Today", false) { anchor = today; picked = today }
                         }
                         if !month {
-                            ForEach(0..<7, id: \.self) { i in
-                                let d = Dates.add(ws, i)
-                                let list = blocks.filter { $0.first.date == d }
-                                SectionLabel(text: (d == today ? "Today · " : "") + Dates.long(d))
-                                if list.isEmpty { T("Free", 13, H.faint) }
-                                ForEach(list) { b in BlockCard(b: b, clock: clock).onTapGesture { sheets.session = b.first } }
+                            HStack(spacing: 0) {
+                                ForEach(0..<7, id: \.self) { i in
+                                    let date = Dates.add(ws, i)
+                                    Button { picked = date } label: {
+                                        VStack(spacing: 8) {
+                                            T(String(Dates.weekdays[Dates.iso(date) - 1].prefix(1)), 12, H.muted)
+                                            T("\(Dates.parts(date).2)", 15, date == today ? H.accentInk : H.fg, bold: date == picked)
+                                            Rectangle().fill(date == picked ? H.accent : .clear).frame(height: 2)
+                                        }.frame(maxWidth: .infinity).padding(.vertical, 8)
+                                    }.buttonStyle(.plain)
+                                }
                             }
-                        } else {
+                            if day {
+                                DayTimeline(blocks: blocks.filter { $0.first.date == picked }, date: picked, clock: clock)
+                                    .gesture(DragGesture(minimumDistance: 30).onEnded { value in
+                                        guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                                        picked = Dates.add(picked, value.translation.width < 0 ? 1 : -1); anchor = picked
+                                    })
+                            } else {
+                                ForEach(0..<7, id: \.self) { i in
+                                    let date = Dates.add(ws, i)
+                                    let list = blocks.filter { $0.first.date == date }
+                                    if !list.isEmpty {
+                                        SectionLabel(text: (date == today ? "Today · " : "") + Dates.long(date))
+                                        ForEach(list) { b in BlockCard(b: b, clock: clock).onTapGesture { sheets.session = b.first } }
+                                    }
+                                }
+                            }                        } else {
                             HStack(spacing: 0) { ForEach(0..<7, id: \.self) { i in T(String(Dates.weekdays[Dates.iso(Dates.add(gridStart, i)) - 1].prefix(2)), 12, H.muted).frame(maxWidth: .infinity) } }
                             VStack(spacing: 0) {
                                 ForEach(0..<weeks, id: \.self) { w in
@@ -248,14 +290,14 @@ struct ScheduleView: View {
                             }
                             let list = blocks.filter { $0.first.date == picked }
                             SectionLabel(text: (picked == today ? "Today · " : "") + Dates.long(picked))
-                            if list.isEmpty { T("Free", 13, H.faint) }
+
                             ForEach(list) { b in BlockCard(b: b, clock: clock).onTapGesture { sheets.session = b.first } }
                         }
                         Spacer(minLength: 72)
                     }
                     .padding(.horizontal, 16).padding(.vertical, 8)
                 }
-                Fab(icon: "plus") { sheets.event = EventDraft(date: month ? picked : today) }
+
             }
             .background(H.bg)
         }
@@ -276,9 +318,9 @@ struct Fab: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: 20, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: 56, height: 56).background(H.accent)
+                .frame(width: 52, height: 52).background(H.accent)
         }
-        .padding(18)
+        .padding(16)
     }
 }
 
@@ -294,7 +336,7 @@ struct NotesView: View {
     @Binding var path: [Route]
     @State var sel = "all"
     @State private var query = ""
-    @State private var searching = false
+
 
     var body: some View {
         let course = store.courses.first { $0.id == sel }
@@ -303,15 +345,15 @@ struct NotesView: View {
             .filter { sel == "all" ? true : sel == "inbox" ? $0.course_id == nil : $0.course_id == sel }
             .filter { n in words.isEmpty || words.allSatisfy { (n.title + "\n" + NoteFormat.plainText(n.body)).lowercased().contains($0) } }
             .sorted { ($0.pinned, $0.updated_at) > ($1.pinned, $1.updated_at) }
-        let cols = columns(list)
+
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    T("Notes", 22, bold: true)
+                    T("Notes", 17, bold: true)
                     Spacer()
-                    Button { searching.toggle(); if !searching { query = "" } } label: { Image(systemName: searching ? "xmark" : "magnifyingglass").foregroundStyle(H.muted).frame(width: 36, height: 36) }
+                    Button { sheets.noteSearch.toggle(); if !sheets.noteSearch { query = "" } } label: { Image(systemName: sheets.noteSearch ? "xmark" : "magnifyingglass").foregroundStyle(H.muted).frame(width: 36, height: 36) }
                 }
-                if searching { Field(label: "Search", text: $query) }
+                if sheets.noteSearch { Field(label: "Search", text: $query) }
                 // "All" first, then each subject: one dropdown.
                 Menu {
                     Button { sel = "all" } label: { Label("All notes", systemImage: sel == "all" ? "checkmark" : "") }
@@ -343,28 +385,12 @@ struct NotesView: View {
                     .background(H.surface).overlay(Rectangle().stroke(H.border, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
-                HStack(alignment: .top, spacing: 8) {
-                    ForEach(0..<2, id: \.self) { k in
-                        VStack(spacing: 8) { ForEach(cols[k]) { n in keepCard(n).lively("note:\(n.id)", "\(n.updated_at)") } }.frame(maxWidth: .infinity, alignment: .top)
-                    }
-                }
-                if list.isEmpty { T(query.isEmpty ? "Notes you take will show up here." : "No notes match.", 14, H.faint).padding(.top, 16) }
+                LazyVStack(spacing: 8) { ForEach(list) { n in keepCard(n).lively("note:\(n.id)", "\(n.updated_at)") } }
+                if list.isEmpty && !query.isEmpty { T("No notes match.", 14, H.faint).padding(.top, 16) }
             }
-            .padding(.horizontal, 12).padding(.vertical, 8)
+            .padding(16).padding(.bottom, 64)
         }
         .background(H.bg)
-    }
-
-    // Two columns; each card goes to the currently shorter one.
-    private func columns(_ list: [Note]) -> [[Note]] {
-        var c: [[Note]] = [[], []]
-        var h = [0, 0]
-        for n in list {
-            let k = h[0] <= h[1] ? 0 : 1
-            c[k].append(n)
-            h[k] += 60 + min(10, n.body.count / 22 + 1) * 18
-        }
-        return c
     }
 
     private func keepCard(_ n: Note) -> some View {
@@ -380,7 +406,7 @@ struct NotesView: View {
                     if n.pinned == 1 { Image(systemName: "pin.fill").font(.system(size: 11)).foregroundStyle(H.gold) }
                 }
             }
-            if !n.body.isEmpty { Text(NoteFormat.plainText(n.body)).font(.system(size: 14)).foregroundStyle(H.fg.opacity(0.85)).lineLimit(10) }
+            if !n.body.isEmpty { Text(NoteFormat.plainText(n.body)).font(H.sans(14)).foregroundStyle(H.muted).lineLimit(2) }
             // Course and day on one line: a long course name shortens with "…"; the day always shows.
             if name != nil || day != nil {
                 HStack(spacing: 8) {
@@ -391,9 +417,9 @@ struct NotesView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(tint.map { $0.opacity(0.14) } ?? H.surface)
+        .background(H.surface)
         .background(H.bg)
-        .overlay(Rectangle().stroke(tint?.opacity(0.45) ?? H.border, lineWidth: 1))
+        .overlay(Rectangle().stroke(H.border, lineWidth: 1))
         .contentShape(Rectangle())
         .onTapGesture { path.append(.note(n.id)) }
     }
@@ -449,13 +475,13 @@ struct TimeView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         let alarms = store.alarms.map { ($0, Alarms.next($0, store.db.courses, store.db.events, clock)) }.sorted { ($0.1 ?? Int64.max) < ($1.1 ?? Int64.max) }
-                        if alarms.isEmpty { T("No alarms yet. Tap the alarm button to add one, at a time or before a course.", 13, H.muted) }
+                        
                         ForEach(alarms, id: \.0.id) { item in
                             let a = item.0
                             let next = item.1
                             Card(live: ("alarm:\(a.id)", "\(a.updated_at)")) {
                                 HStack(spacing: 12) {
-                                    T(a.time.map(Dates.t) ?? next.map(Dates.clock) ?? "—", 24, bold: true).frame(width: 128, alignment: .leading)
+                                    T(a.time.map(Dates.t) ?? next.map(Dates.clock) ?? "—", 28, bold: true).minimumScaleFactor(0.7)
                                     VStack(alignment: .leading, spacing: 2) {
                                         T(Alarms.displayLabel(a, store.db.courses, store.db.events), 14, lines: 1)
                                         T(alarmSub(a) + (next.map { "  ·  next " + Dates.short(Dates.dayOf($0)) + " " + Dates.clock($0) } ?? ""), 11, H.muted, lines: 2)
@@ -469,7 +495,7 @@ struct TimeView: View {
                         }
                         Spacer(minLength: 72)
                     }
-                    .padding(.horizontal, 18).padding(.vertical, 12)
+                    .padding(.horizontal, 16).padding(.vertical, 12)
                 }
                 Fab(icon: "alarm") { sheets.alarm = true }
             }
@@ -504,17 +530,21 @@ struct TimersView: View {
             let upcoming = store.timers.filter { $0.state == "running" && ($0.start_at ?? 0) > clock }.sorted { ($0.start_at ?? 0) < ($1.start_at ?? 0) }
             ScrollView {
                 VStack(spacing: 14) {
-                    T(current?.label ?? "Tap the time to change it", 14, H.muted).padding(.top, 48)
-                    T(Dates.countdown(current.map { store.timerLeft($0, clock) } ?? Int64(length * 60)), 72, current == nil ? H.muted : H.fg, bold: true)
-                        .onTapGesture { if current == nil { open(false) } }
-                    HStack(spacing: 10) {
-                        HButton(current == nil ? "Start timer" : "Stop timer", icon: current == nil ? "play.fill" : "stop.fill", primary: true) {
-                            if let c = current { store.stop(c) } else { store.startTimer(seconds: length * 60, label: "") }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach([5, 10, 25, 50], id: \.self) { m in
+                                HButton("\(m) min") { store.startTimer(seconds: m * 60, label: "") }
+                            }
+                            HButton("Custom") { open(false) }
                         }
-                        .frame(width: 200)
-                        HButton("", icon: "plus") { open(true) }
+                    }.padding(.top, 16)
+                    let active = store.timers.filter { ($0.state == "running" && ($0.start_at ?? 0) <= clock) || $0.state == "paused" }
+                    ForEach(active) { timer in TimerCard(t: timer, clock: clock, big: true) }
+                    if current == nil {
+                        T(Dates.countdown(Int64(length * 60)), 64, H.muted, bold: true).onTapGesture { open(false) }
+                        HButton("Start timer", icon: "play.fill", primary: true) { store.startTimer(seconds: length * 60, label: "") }
                     }
-                    if !upcoming.isEmpty {
+                    HButton("Schedule timer", icon: "plus") { open(true) }                    if !upcoming.isEmpty {
                         SectionLabel(text: "Upcoming").padding(.top, 20)
                         ForEach(upcoming) { t in
                             HStack {
@@ -526,7 +556,7 @@ struct TimersView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 16)
             }
             .background(H.bg)
         }
@@ -580,6 +610,7 @@ struct NoteView: View {
     @State private var title = ""
     @State private var savedBody = ""
     @State private var loaded = false
+    @State private var isEditing = false
     @State private var dirty = false
     @State private var edits = 0 // every change; the save waits for a quiet moment
     @State private var confirmDelete = false
@@ -640,15 +671,36 @@ struct NoteView: View {
     var body: some View {
         let note = store.notes.first { $0.id == id }
         VStack(alignment: .leading, spacing: 8) {
+            PageHeader(title: "Note") {
+                HeaderAction(icon: "chevron.left", label: "Back") { save(); dismiss() }
+                T(uploading ?? (dirty ? "Edited" : "Saved"), 12, uploading != nil ? H.gold : H.faint)
+                Button { save(); isEditing.toggle() } label: { T(isEditing ? "Done" : "Edit", 13, H.accentInk).frame(minHeight: 44) }
+                HeaderAction(icon: note?.pinned == 1 ? "pin.fill" : "pin", label: "Pin note") {
+                    if var n = note { n.pinned = n.pinned == 1 ? 0 : 1; store.save(n) }
+                }                Menu {
+                    Button("Delete note", role: .destructive) { confirmDelete = true }
+                    let versions = store.versions(id)
+                    Section(versions.isEmpty ? "No older versions yet" : "Versions") {
+                        ForEach(versions) { v in
+                            Button { save(); restoreChoice = v } label: {
+                                Text(stamp(v.saved_at ?? 0) + (v.reason == "conflict" ? " · other device" : v.reason == "restore" ? " · before a restore" : ""))
+                                Text(NoteFormat.preview(v.body, max: 60))
+                            }
+                        }
+                    }
+                } label: { Image(systemName: "ellipsis.circle").foregroundStyle(H.muted) }
+            }
+
             // Which course and day this note belongs to; changes save at once.
             Segmented(options: [("No course", String?.none)] + store.courses.map { ($0.name, Optional($0.id)) },
                       value: Binding(get: { note?.course_id }, set: { v in if var n = note { save(); n = store.notes.first { $0.id == id } ?? n; n.course_id = v; store.save(n) } }))
             DateField(label: "Date", value: Binding(get: { note?.session_date }, set: { v in if var n = note { save(); n = store.notes.first { $0.id == id } ?? n; n.session_date = v; store.save(n) } }), clearable: true)
             TextField("", text: $title, prompt: Text("Title").foregroundStyle(H.faint))
-                .font(H.mono(26, bold: true)).foregroundStyle(H.fg).tint(H.accent)
+                .font(H.mono(24, bold: true)).foregroundStyle(H.fg).tint(H.accent)
                 .onChange(of: title) { _, _ in edited() }
             Rectangle().fill(H.border).frame(height: 1)
             // The toolbar: always there, it works on the selection (or on what is typed next).
+            if isEditing {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 2) {
                     Menu {
@@ -681,7 +733,15 @@ struct NoteView: View {
             Rectangle().fill(H.border).frame(height: 1)
             RichNoteEditor(controller: rich)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
+            } else {
+                ScrollView {
+                    NoteBodyView(text: savedBody, open: { opener.open($0, store) }, onToggle: { line in
+                        let changed = Md.toggleTask(savedBody, line)
+                        savedBody = changed; rich.load(changed)
+                        if var n = store.notes.first(where: { $0.id == id }) { n.body = changed; store.save(n) }
+                    }).frame(maxWidth: 720, alignment: .leading).padding(.vertical, 16)
+                }
+            }        }
         .padding(.horizontal, 20)
         .background(H.bg)
         .onAppear {
@@ -698,7 +758,7 @@ struct NoteView: View {
         // 700 ms after the last change; a change cancels the wait, not starts a save.
         .task(id: edits) {
             guard dirty else { return }
-            do { try await Task.sleep(nanoseconds: 700_000_000) } catch { return }
+            do { try await Task.sleep(nanoseconds: 600_000_000) } catch { return }
             save()
         }
         .onDisappear { save() }
@@ -729,26 +789,7 @@ struct NoteView: View {
         }
         .quickLookPreview($opener.url)
         .fullScreenCover(item: $opener.viewing) { set in MediaViewer(set: set, opener: opener).environmentObject(store) }
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                T(uploading ?? (dirty ? "Edited" : "Saved"), 11, uploading != nil ? H.gold : H.faint)
-                Button { if var n = note { n.pinned = n.pinned == 1 ? 0 : 1; store.save(n) } } label: {
-                    Image(systemName: note?.pinned == 1 ? "pin.fill" : "pin").foregroundStyle(note?.pinned == 1 ? H.gold : H.muted)
-                }
-                Button { confirmDelete = true } label: { Image(systemName: "trash").foregroundStyle(H.muted) }
-                Menu {
-                    let versions = store.versions(id)
-                    Section(versions.isEmpty ? "No older versions yet" : "Versions") {
-                        ForEach(versions) { v in
-                            Button { save(); restoreChoice = v } label: {
-                                Text(stamp(v.saved_at ?? 0) + (v.reason == "conflict" ? " · other device" : v.reason == "restore" ? " · before a restore" : ""))
-                                Text(NoteFormat.preview(v.body, max: 60))
-                            }
-                        }
-                    }
-                } label: { Image(systemName: "ellipsis.circle").foregroundStyle(H.muted) }
-            }
-        }
+        .toolbar(.hidden, for: .navigationBar)
         .confirmationDialog("Restore this version?", isPresented: Binding(get: { restoreChoice != nil }, set: { if !$0 { restoreChoice = nil } }), titleVisibility: .visible) {
             Button("Restore") {
                 if let v = restoreChoice {
@@ -826,7 +867,7 @@ struct ClockView: View {
                                     if isHome { Chip(text: "App time", tint: H.accent) }
                                     else { Button { store.removeClock(c) } label: { Image(systemName: "xmark").foregroundStyle(H.faint).frame(width: 32, height: 32) } }
                                 }
-                                T(time(now, z), 34, bold: true)
+                                T(time(now, z), 28, bold: true).contentTransition(.numericText())
                                 T(day(now, z, home) + (isHome ? "" : "  ·  " + diffText(diff)), 14, H.muted)
                                 if !isHome { HButton("Use as app time") { store.setHome(c) }.padding(.top, 8) }
                             }

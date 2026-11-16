@@ -1,0 +1,15 @@
+@font-face { font-family: 'Hourglass Mono'; src: url('../fonts/jb-regular.woff2') format('woff2'); font-weight: 400; font-display: block; }
+@font-face { font-family: 'Hourglass Mono'; src: url('../fonts/jb-bold.woff2') format('woff2'); font-weight: 600 900; font-display: block; }
+@font-face { font-family: 'Hourglass Sans'; src: url('../fonts/noto-sans.woff2') format('woff2'); font-weight: 100 900; font-display: block; }
+:root {
+  color-scheme: dark;
+  --bg:#121212; --fg:#f5f5f5;
+  --surface:color-mix(in srgb,var(--fg) 4.5%,var(--bg)); --surface2:color-mix(in srgb,var(--fg) 8.5%,var(--bg)); --surface3:color-mix(in srgb,var(--fg) 12%,var(--bg));
+  --border:color-mix(in srgb,var(--fg) 14%,var(--bg)); --faint:color-mix(in srgb,var(--fg) 36%,var(--bg)); --muted:color-mix(in srgb,var(--fg) 58%,var(--bg));
+  --accent:#B14242; --accent-ink:#db8585; --on-accent:#FFFFFF; --gold:#F0BE66; --teal:#4A8B8B; --orange:#D66E36;
+  --mono:'Hourglass Mono',monospace; --sans:'Hourglass Sans',sans-serif;
+  --caption:12px; --label:13px; --body:14px; --row:15px; --title:17px; --hero:28px; --clock:56px; --big:64px;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:20px; --s6:24px; --s8:32px; --s10:40px;
+  --quick:120ms; --ease:cubic-bezier(.2,0,0,1); --spring:cubic-bezier(.34,1.4,.64,1); --ease-in:cubic-bezier(.4,0,1,1); --t-press:80ms; --t-exit:120ms;
+}
+:root[data-theme='light'] { color-scheme:light; --bg:#f5f5f5; --fg:#121212; --accent-ink:var(--accent); }

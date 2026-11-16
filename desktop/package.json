@@ -1,0 +1,5 @@
+{
+  "name": "hourglass-desktop", "version": "0.3.0", "private": true, "type": "module",
+  "scripts": { "build": "node build.mjs", "tauri": "tauri", "test": "node --test test/*.test.mjs", "preview": "node ui/dev/fake-sidecar.mjs" },
+  "devDependencies": { "@tauri-apps/cli": "^2.9.0", "esbuild": "^0.25.0" }
+}

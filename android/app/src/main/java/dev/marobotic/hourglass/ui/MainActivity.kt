@@ -95,6 +95,7 @@ sealed interface Route {
 
 // Sheets and dialogs any screen can open.
 class Sheets {
+    var new by mutableStateOf(false)
     var event by mutableStateOf<Pair<JSONObject?, Map<String, Any?>>?>(null)
     var course by mutableStateOf<Pair<Boolean, JSONObject?>?>(null)
     var session by mutableStateOf<Occ?>(null)
@@ -114,6 +115,8 @@ class Nav(val repo: Repo) {
     // (Alarms, Reminders, Timers, Clock).
     var scheduleSub by mutableStateOf(0)
     var timeSub by mutableStateOf(0)
+    var notesSub by mutableStateOf(0)
+    var assistantBusy by mutableStateOf(false)
     val sheets = Sheets()
     fun push(r: Route) { stack.add(r) }
     fun pop() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
@@ -152,11 +155,14 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun HourglassApp(repo: Repo, initialTab: Int = 0, initialRoute: Route? = null, requestedTab: androidx.compose.runtime.MutableState<Int?>? = null) {
-    val nav = remember { Nav(repo).apply { tab = initialTab; initialRoute?.let { push(it) } } }
+    val motion = LocalMotionEnabled.current
+    val nav = remember { Nav(repo).apply { tab = if (initialTab == 3) 2 else if (initialTab == 4) 3 else initialTab; if (initialTab == 3) notesSub = 1; initialRoute?.let { push(it) } } }
     LaunchedEffect(requestedTab?.value) {
         requestedTab?.value?.let {
             nav.stack.clear()
-            if (it == REMINDERS_TAB) { nav.tab = 4; nav.timeSub = 1 } else nav.tab = it
+            if (it == REMINDERS_TAB) { nav.tab = 3; nav.timeSub = 1 }
+            else if (it == 3) { nav.tab = 2; nav.notesSub = 1 }
+            else nav.tab = if (it == 4) 3 else it
             requestedTab.value = null
         }
     }
@@ -181,14 +187,14 @@ fun HourglassApp(repo: Repo, initialTab: Int = 0, initialRoute: Route? = null, r
             is Route.AssistantR -> AssistantScreen(nav)
             null -> Column(Modifier.fillMaxSize()) {
                 // Header
-                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 18.dp, end = 6.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PixelLogo(3.dp, alive = true)
-                    Spacer(Modifier.width(12.dp))
-                    T("Hourglass", 18, bold = true)
+                Row(Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (nav.tab == 0) { PixelLogo(2.dp); Spacer(Modifier.width(12.dp)) }
+                    T(listOf("Hourglass", if (nav.scheduleSub == 1) "Attendance" else "Schedule", "Notes", "Time", "Assistant")[nav.tab], 17, bold = true)
                     Grow()
-                    IconButton({ nav.push(Route.AssistantR) }) { Icon(Icons.Outlined.Forum, "Assistant", tint = HColors.muted) }
+                    if (nav.tab == 1) IconButton({ nav.scheduleSub = 1 - nav.scheduleSub }) { Icon(Icons.Outlined.CalendarMonth, if (nav.scheduleSub == 0) "Attendance" else "Schedule", tint = HColors.muted) }
                     IconButton({ nav.sheets.settings = true }) { Icon(Icons.Outlined.Settings, "Settings", tint = HColors.muted) }
                 }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(HColors.border))
                 // Alarms can only take over the screen with this permission (Android 14+).
                 val ctx = androidx.compose.ui.platform.LocalContext.current
                 val fsiOk = remember(clock / 5000) {
@@ -222,22 +228,23 @@ fun HourglassApp(repo: Repo, initialTab: Int = 0, initialRoute: Route? = null, r
                 androidx.compose.animation.AnimatedContent(
                     nav.tab, Modifier.weight(1f), label = "tab",
                     transitionSpec = {
-                        (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)) + androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(340)) { it / 40 }) togetherWith
-                            androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90))
+                        (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(if (motion) HMotion.page else 0, easing = HMotion.ease)) + androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(if (motion) HMotion.page else 0, easing = HMotion.ease)) { 8.dp.roundToPx() }) togetherWith
+                            androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(0))
                     },
                 ) { tab ->
                 Box(Modifier.fillMaxSize()) {
                     when (tab) {
                         0 -> NowScreen(nav, version, clock)
                         1 -> Column(Modifier.fillMaxSize()) {
-                            SubTabs(listOf("Week", "Attendance"), nav.scheduleSub) { nav.scheduleSub = it }
                             Box(Modifier.weight(1f)) {
                                 if (nav.scheduleSub == 0) ScheduleScreen(nav, version, clock) else AttendanceScreen(nav, version, clock)
                             }
                         }
-                        2 -> NotesScreen(nav, version)
-                        3 -> DriveScreen(nav, version)
-                        else -> Column(Modifier.fillMaxSize()) {
+                        2 -> Column(Modifier.fillMaxSize()) {
+                            SubTabs(listOf("Notes", "Drive"), nav.notesSub) { nav.notesSub = it }
+                            Box(Modifier.weight(1f)) { if (nav.notesSub == 0) NotesScreen(nav, version) else DriveScreen(nav, version) }
+                        }
+                        3 -> Column(Modifier.fillMaxSize()) {
                             SubTabs(listOf("Alarms", "Reminders", "Timers", "Clock"), nav.timeSub) { nav.timeSub = it }
                             Box(Modifier.weight(1f)) {
                                 when (nav.timeSub) {
@@ -248,26 +255,36 @@ fun HourglassApp(repo: Repo, initialTab: Int = 0, initialRoute: Route? = null, r
                                 }
                             }
                         }
+                        4 -> AssistantScreen(nav, embedded = true)
                     }
+                    if (tab in 0..2) androidx.compose.material3.FloatingActionButton(
+                        { nav.sheets.new = true }, Modifier.align(Alignment.BottomEnd).padding(16.dp).size(52.dp),
+                        containerColor = HColors.accent, contentColor = Color.White, shape = RectangleShape,
+                    ) { T("+", 28, Color.White) }
                 }
                 }
                 // Square tab bar (Material's has a pill indicator).
-                Row(Modifier.fillMaxWidth().background(HColors.surface).navigationBarsPadding()) {
+                Box(Modifier.fillMaxWidth().background(HColors.surface).navigationBarsPadding()) {
+                val indicator by androidx.compose.animation.core.animateFloatAsState(nav.tab.toFloat(), androidx.compose.animation.core.tween(if (motion) HMotion.indicator else 0, easing = HMotion.spring), label = "tab indicator")
+                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    Box(Modifier.then(Modifier.padding(start = (maxWidth / 5) * indicator + (maxWidth / 5 - 24.dp) / 2)).width(24.dp).height(2.dp).background(HColors.accent))
+                }
+                Row(Modifier.fillMaxWidth().height(64.dp).borderTop()) {
                     // Five: more did not fit a phone. Related pages share a tab
                     // and a switcher at its top.
-                    val items = listOf("Now" to Icons.Outlined.Schedule, "Schedule" to Icons.Outlined.CalendarMonth, "Notes" to Icons.Outlined.StickyNote2, "Drive" to Icons.Outlined.Folder, "Time" to Icons.Outlined.Alarm)
+                    val items = listOf("Now" to Icons.Outlined.Schedule, "Schedule" to Icons.Outlined.CalendarMonth, "Notes" to Icons.Outlined.StickyNote2, "Time" to Icons.Outlined.Alarm, "Ask" to Icons.Outlined.Forum)
                     for ((i, it) in items.withIndex()) {
                         val on = nav.tab == i
                         Column(
-                            Modifier.weight(1f).clickable { nav.tab = i }.padding(vertical = 10.dp),
+                            Modifier.weight(1f).pressMotion().clickable { nav.tab = i }.padding(vertical = 8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Box(Modifier.width(28.dp).height(2.dp).background(if (on) HColors.accent else androidx.compose.ui.graphics.Color.Transparent))
                             Spacer(Modifier.height(6.dp))
                             Icon(it.second, it.first, tint = if (on) HColors.fg else HColors.muted)
                             T(it.first, 11, if (on) HColors.fg else HColors.muted, bold = on, maxLines = 1)
                         }
                     }
+                }
                 }
             }
         }
@@ -413,12 +430,12 @@ private fun LoginText(text: String, size: TextUnit, color: Color, bold: Boolean 
 /** The two-way Sign in / Create account switch. */
 @Composable
 private fun ModeSwitch(creating: Boolean, onChange: (Boolean) -> Unit) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RectangleShape
     Row(Modifier.fillMaxWidth().height(44.dp).clip(shape).background(HColors.surface).border(1.dp, HColors.border, shape).padding(4.dp)) {
         for ((label, value) in listOf("Sign in" to false, "Create account" to true)) {
             val on = creating == value
             Box(
-                Modifier.weight(1f).fillMaxSize().clip(RoundedCornerShape(7.dp)).background(if (on) HColors.surface2 else Color.Transparent).clickable { onChange(value) },
+                Modifier.weight(1f).fillMaxSize().clip(RectangleShape).background(if (on) HColors.surface2 else Color.Transparent).clickable { onChange(value) },
                 contentAlignment = Alignment.Center,
             ) { LoginText(label, 14.sp, if (on) HColors.fg else HColors.muted, bold = on) }
         }
@@ -430,7 +447,7 @@ private fun LoginField(
     label: String, value: String, onChange: (String) -> Unit, keyboard: KeyboardType,
     hidden: Boolean = false, trailing: String? = null, onTrailing: () -> Unit = {}, last: Boolean = false, onDone: () -> Unit = {},
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RectangleShape
     Column(Modifier.fillMaxWidth()) {
         LoginText(label, 13.sp, HColors.fg, modifier = Modifier.padding(start = 2.dp, bottom = 6.dp))
         Row(
@@ -459,7 +476,7 @@ private fun LoginField(
 
 @Composable
 private fun PrimaryButton(text: String, enabled: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RectangleShape
     Box(
         Modifier.fillMaxWidth().height(52.dp).clip(shape).background(if (enabled) HColors.accent else HColors.accent.copy(alpha = 0.45f)).clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -474,11 +491,11 @@ private fun PrimaryButton(text: String, enabled: Boolean, onClick: () -> Unit) {
 // The pages of a grouped tab, as an underlined row like the tab bar's.
 @Composable
 fun SubTabs(items: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).border(1.dp, HColors.border)) {
         for ((i, label) in items.withIndex()) {
             val on = i == selected
-            Column(Modifier.weight(1f).clickable { onSelect(i) }.padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                T(label, 13, if (on) HColors.fg else HColors.muted, bold = on, maxLines = 1)
+            Column(Modifier.weight(1f).height(44.dp).background(if (on) HColors.accent.copy(alpha = 0.2f) else Color.Transparent).clickable { onSelect(i) }.padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                T(label, 12, if (on) HColors.accentInk else HColors.muted, bold = on, maxLines = 1)
                 Spacer(Modifier.height(8.dp))
                 Box(Modifier.fillMaxWidth().height(2.dp).background(if (on) HColors.accent else HColors.border))
             }

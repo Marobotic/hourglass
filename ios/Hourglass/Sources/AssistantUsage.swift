@@ -153,7 +153,7 @@ struct AssistantUsageSheet: View {
                         daysBlock
                     }
                 }
-                .padding(18)
+                .padding(16)
             }
             .background(H.bg)
             .navigationTitle("Usage")

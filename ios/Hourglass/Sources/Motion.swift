@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // The app's motion, in one place (the same feel as the desktop and Tasks):
 // what has been on screen before, so cards pop in only the first time they
@@ -36,13 +37,14 @@ final class Motion: ObservableObject, @unchecked Sendable {
         if Date().timeIntervalSince(cascadeAt) > 0.09 { cascade = 0 }
         cascadeAt = Date()
         defer { cascade += 1 }
-        return min(Double(cascade) * 0.045, 0.42)
+        return min(Double(cascade) * 0.02, 0.18)
     }
 
     // Pixel bursts, drawn over everything by BurstLayer.
     struct Burst: Identifiable { let id = UUID(); let at: CGPoint; let start = Date(); let seed = UInt64.random(in: 1...UInt64.max) }
     @Published var bursts: [Burst] = []
     func burst(at p: CGPoint) {
+        guard !UIAccessibility.isReduceMotionEnabled else { return }
         bursts.append(Burst(at: p))
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -65,7 +67,7 @@ private struct Lively: ViewModifier {
         self.key = key
         self.sig = sig
         // Never seen: starts hidden and small, so it never flashes before popping in.
-        let fresh = !key.isEmpty && !Motion.shared.known(key)
+        let fresh = !UIAccessibility.isReduceMotionEnabled && !key.isEmpty && !Motion.shared.known(key)
         _scale = State(initialValue: fresh ? 0.9 : 1)
         _opacity = State(initialValue: fresh ? 0 : 1)
     }
@@ -79,6 +81,7 @@ private struct Lively: ViewModifier {
             .onChange(of: sig) { _, _ in check() }
     }
     private func check() {
+        guard !UIAccessibility.isReduceMotionEnabled else { scale = 1; opacity = 1; glow = 0; return }
         guard !key.isEmpty else { return } // a card without a key just shows
         let m = Motion.shared
         switch m.track(key, sig) {

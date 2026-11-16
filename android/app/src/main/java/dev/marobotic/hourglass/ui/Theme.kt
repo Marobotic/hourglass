@@ -50,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -69,24 +70,28 @@ import java.time.ZoneOffset
 // Hourglass palette, taken from the dotrb Omarchy theme.
 object HColors {
     val bg = Color(0xFF121212)
-    val surface = Color(0xFF1B1B1B)
-    val surface2 = Color(0xFF242424)
-    val border = Color(0xFF2E2E2E)
+    val surface = Color(0xFF1C1C1C)
+    val surface2 = Color(0xFF252525)
+    val surface3 = Color(0xFF2D2D2D)
+    val border = Color(0xFF323232)
     val fg = Color(0xFFF5F5F5)
-    val muted = Color(0xFFA3A3A3)
-    val faint = Color(0xFF6B6B6B)
+    val muted = Color(0xFF969696)
+    val faint = Color(0xFF646464)
     val accent = Color(0xFFB14242)
+    val accentInk = Color(0xFFDB8585)
     val orange = Color(0xFFD66E36)
     val gold = Color(0xFFF0BE66)
     val teal = Color(0xFF4A8B8B)
 }
 
 val Mono = FontFamily(Font(R.font.jetbrains_mono_regular, FontWeight.Normal), Font(R.font.jetbrains_mono_bold, FontWeight.Bold))
+val Prose = FontFamily(Font(R.font.noto_sans_regular), Font(R.font.noto_sans_bold, FontWeight.Bold))
 
 fun hex(s: String?): Color = runCatching { Color(android.graphics.Color.parseColor(s)) }.getOrDefault(HColors.teal)
 
 @Composable
 fun HourglassTheme(content: @Composable () -> Unit) {
+    MotionSettings {
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = HColors.accent, onPrimary = Color.White, background = HColors.bg, onBackground = HColors.fg,
@@ -103,16 +108,31 @@ fun HourglassTheme(content: @Composable () -> Unit) {
         ),
         content = content,
     )
+    }
 }
 
 private val Square = androidx.compose.foundation.shape.RoundedCornerShape(0.dp)
 
 // --- building blocks ---
+fun Modifier.borderTop() = drawBehind { drawLine(HColors.border, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }
+
+fun Modifier.squareProgress(fraction: Float) = drawBehind {
+    val inset = 1.5.dp.toPx()
+    val path = androidx.compose.ui.graphics.Path().apply {
+        moveTo(inset, inset); lineTo(size.width - inset, inset); lineTo(size.width - inset, size.height - inset)
+        lineTo(inset, size.height - inset); close()
+    }
+    drawPath(path, HColors.surface3, style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
+    val measure = androidx.compose.ui.graphics.PathMeasure().apply { setPath(path, false) }
+    val progress = androidx.compose.ui.graphics.Path()
+    measure.getSegment(0f, measure.length * fraction.coerceIn(0f, 1f), progress)
+    drawPath(progress, HColors.accent, style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
+}
 
 @Composable
 fun T(text: String, size: Int = 14, color: Color = HColors.fg, bold: Boolean = false, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE, spacing: Double = 0.0, align: androidx.compose.ui.text.style.TextAlign? = null) =
-    Text(text, modifier, color = color, fontFamily = Mono, fontSize = (if (size <= 12) size + 1 else size).sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
-        maxLines = maxLines, letterSpacing = spacing.sp, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, textAlign = align)
+    Text(text, modifier, color = color, fontFamily = Mono, fontSize = size.sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+        maxLines = maxLines, letterSpacing = spacing.sp, style = TextStyle(fontFeatureSettings = "tnum"), overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, textAlign = align)
 
 @Composable
 fun HCard(modifier: Modifier = Modifier, stripe: Color? = null, onClick: (() -> Unit)? = null, live: Pair<String, String>? = null, content: @Composable ColumnScope.() -> Unit) {
@@ -123,7 +143,7 @@ fun HCard(modifier: Modifier = Modifier, stripe: Color? = null, onClick: (() -> 
             .height(IntrinsicSize.Min),
     ) {
         if (stripe != null) Box(Modifier.width(4.dp).fillMaxHeight().background(stripe))
-        Column(Modifier.weight(1f).padding(start = if (stripe != null) 16.dp else 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp), content = content)
+        Column(Modifier.weight(1f).padding(16.dp), content = content)
     }
 }
 
@@ -131,9 +151,9 @@ fun HCard(modifier: Modifier = Modifier, stripe: Color? = null, onClick: (() -> 
 fun HButton(text: String, modifier: Modifier = Modifier, primary: Boolean = false, icon: ImageVector? = null, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val shape = RectangleShape
     val bg = when { primary -> HColors.accent; danger -> HColors.accent.copy(alpha = 0.14f); else -> Color.Transparent }
-    val ink = when { primary -> Color.White; danger -> HColors.accent; else -> HColors.fg }
+    val ink = when { primary -> Color.White; danger -> HColors.accentInk; else -> HColors.fg }
     Row(
-        modifier.heightIn(min = 44.dp).clip(shape).background(bg).let { if (!primary && !danger) it.border(1.dp, HColors.border, shape) else it }
+        modifier.pressMotion().heightIn(min = 44.dp).clip(shape).background(bg).let { if (!primary && !danger) it.border(1.dp, HColors.border, shape) else it }
             .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
     ) {
@@ -141,21 +161,21 @@ fun HButton(text: String, modifier: Modifier = Modifier, primary: Boolean = fals
             Icon(icon, null, tint = ink.copy(alpha = if (enabled) 1f else 0.4f), modifier = Modifier.size(18.dp))
             if (text.isNotEmpty()) Spacer(Modifier.width(8.dp))
         }
-        if (text.isNotEmpty()) T(text, 14, ink.copy(alpha = if (enabled) 1f else 0.4f), bold = primary)
+        if (text.isNotEmpty()) T(text, 13, ink.copy(alpha = if (enabled) 1f else 0.4f), bold = primary)
     }
 }
 
 @Composable
 fun Chip(text: String, tint: Color) {
-    Box(Modifier.clip(RectangleShape).background(tint.copy(alpha = 0.18f)).padding(horizontal = 7.dp, vertical = 3.dp)) {
-        T(text.uppercase(), 10, tint, bold = true, spacing = 0.8)
+    Box(Modifier.clip(RectangleShape).background(tint.copy(alpha = 0.16f)).padding(horizontal = 8.dp, vertical = 4.dp)) {
+        T(text.uppercase(), 12, if (tint == HColors.accent) HColors.accentInk else tint, bold = true, spacing = 0.8)
     }
 }
 
 @Composable
 fun Section(text: String, detail: String? = null, modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        T(text.uppercase(), 11, HColors.muted, bold = true, spacing = 1.4)
+        T(text.uppercase(), 13, HColors.muted, bold = true, spacing = 1.4)
         if (detail != null) { Spacer(Modifier.width(8.dp)); T(detail, 11, HColors.faint) }
         Spacer(Modifier.width(10.dp))
         Box(Modifier.weight(1f).height(1.dp).background(HColors.border))
@@ -172,7 +192,7 @@ fun PixelLogo(cell: Dp = 3.dp, modifier: Modifier = Modifier, alive: Boolean = f
     // alive: a grain of sand keeps falling through the neck, and a tap turns the glass over.
     var turns by remember { mutableIntStateOf(0) }
     val turn by androidx.compose.animation.core.animateFloatAsState(turns * 180f, androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 300f), label = "logo")
-    val fall = if (alive) androidx.compose.animation.core.rememberInfiniteTransition(label = "sand").animateFloat(
+    val fall = if (alive && LocalMotionEnabled.current) androidx.compose.animation.core.rememberInfiniteTransition(label = "sand").animateFloat(
         0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1400, easing = androidx.compose.animation.core.LinearEasing)), label = "grain",
     ) else null
     Canvas(modifier.size(cell * 9, cell * 10).graphicsLayer { rotationZ = turn }.let { if (alive) it.clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { turns++ } else it }) {
@@ -267,7 +287,7 @@ fun DayToggles(days: List<Int>, onChange: (List<Int>) -> Unit) {
         for (d in 1..7) {
             val on = d in days
             val shape = RectangleShape
-            Box(Modifier.size(38.dp).clip(shape).background(if (on) HColors.accent else HColors.bg).border(BorderStroke(1.dp, if (on) HColors.accent else HColors.border), shape)
+            Box(Modifier.weight(1f).height(44.dp).clip(shape).background(if (on) HColors.accent else HColors.bg).border(BorderStroke(1.dp, if (on) HColors.accent else HColors.border), shape)
                 .clickable { onChange(if (on) days - d else (days + d).sorted()) }, contentAlignment = Alignment.Center) {
                 T("MTWTFSS"[d - 1].toString(), 13, if (on) Color.White else HColors.muted, bold = true)
             }
@@ -275,7 +295,7 @@ fun DayToggles(days: List<Int>, onChange: (List<Int>) -> Unit) {
     }
 }
 
-val ScreenPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
+val ScreenPadding = PaddingValues(16.dp)
 
 // Square on/off toggle (Material's Switch is a pill).
 @Composable

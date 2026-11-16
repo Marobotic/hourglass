@@ -30,16 +30,16 @@ struct AttendanceView: View {
     var body: some View {
         let list = store.attendanceSessions()
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 16) {
                     ForEach([("attended", "attended"), ("absent", "absent"), ("off", "off"), ("", "not marked")], id: \.1) { m, label in
                         HStack(spacing: 6) { MarkCell(mark: m.isEmpty ? nil : m, size: 18); T(label, 12, H.muted) }
                     }
                 }
-                if list.isEmpty { T("No courses yet.", 14, H.faint) }
+                
                 ForEach(list, id: \.0.id) { course, sessions in CourseAttendance(course: course, sessions: sessions) }
             }
-            .padding(18)
+            .padding(16)
         }
         .background(H.bg)
     }
@@ -64,18 +64,18 @@ private struct CourseAttendance: View {
             }
             T("✓ \(yes)  ✗ \(no)  – \(off)" + (open > 0 ? "  · \(open) not marked" : "") + "  ·  \(past) so far, \(sessions.count - past) to come", 12, H.muted)
                 .padding(.top, 4)
-            if sessions.isEmpty { T("No sessions scheduled.", 13, H.faint).padding(.top, 10) }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 40), spacing: 8)], alignment: .leading, spacing: 8) {
-                ForEach(sessions) { s in
-                    VStack(spacing: 3) {
-                        Button { store.cycleMark(s) } label: { MarkCell(mark: s.mark) }.buttonStyle(.plain)
-                        T(Dates.short(s.date).split(separator: " ").dropFirst().joined(separator: " "), 10, H.faint)
-                    }
-                    .opacity(s.future && s.mark == nil ? 0.35 : 1)
-                }
-            }
-            .padding(.top, 10)
-            if open > 0 {
+            
+            GeometryReader { geometry in
+                Rectangle().fill(H.surface3)
+                Rectangle().fill((pct ?? 100) < 75 ? H.orange : H.teal).frame(width: geometry.size.width * Double(pct ?? 0) / 100)
+            }.frame(height: 4).padding(.vertical, 12)
+            ForEach(sessions) { session in
+                VStack(alignment: .leading, spacing: 8) {
+                    T(Dates.long(session.date), 13, H.muted)
+                    Segmented(options: [("Attended", "attended"), ("Absent", "absent"), ("Off", "off")], value: Binding(
+                        get: { session.mark ?? "" }, set: { value in store.setMark(session.occ, session.mark == value ? nil : value) }))
+                }.padding(.vertical, 8).opacity(session.future && session.mark == nil ? 0.55 : 1)
+            }            if open > 0 {
                 HButton("Mark the \(open) unmarked as attended") {
                     for s in sessions where s.mark == nil && !s.future { store.setMark(s.occ, "attended") }
                 }
@@ -248,7 +248,7 @@ struct DriveView: View {
                     Button { up(view) } label: { Image(systemName: "chevron.left").foregroundStyle(H.fg).frame(width: 40, height: 40) }
                     .dropDestination(for: String.self) { keys, _ in drop(keys, into: view.path.dropLast().last?.id, course: courseId) }
                 }
-                T(view.course?.name ?? view.folder?.name ?? "Drive", 22, bold: true, lines: 1)
+                T(view.course?.name ?? view.folder?.name ?? "Drive", 17, bold: true, lines: 1)
                 Spacer()
                 Button { ask("New folder") { n in if !n.isEmpty { store.addFolder(n, parent: folderId, course: courseId) } } } label: {
                     Image(systemName: "folder.badge.plus").foregroundStyle(H.muted).frame(width: 40, height: 40)
@@ -272,9 +272,9 @@ struct DriveView: View {
                     let used = u["used"] ?? (total - free)
                     T("\(fmtBytes(used)) used of \(fmtBytes(total))  ·  \(fmtBytes(free)) free  ·  your files \(fmtBytes(u["mine"]))", 11, H.muted)
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 16)
             }
-            if let s = status ?? opener.busy { T(s, 12, H.gold).padding(.horizontal, 18) }
+            if let s = status ?? opener.busy { T(s, 12, H.gold).padding(.horizontal, 16) }
             HStack(spacing: 2) {
                 ForEach([("icons", "square.grid.3x3"), ("details", "list.bullet"), ("gallery", "photo.on.rectangle")], id: \.0) { key, icon in
                     Button { mode = key } label: {
@@ -367,9 +367,6 @@ struct DriveView: View {
         let fs = files(view), ds = folders(view)
         return ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                if view.courses.isEmpty && view.folders.isEmpty && view.files.isEmpty {
-                    T(courseId != nil ? "Nothing in this course's folder yet. Upload files here, or attach them to its notes." : "Empty. Upload files or make a folder.", 13, H.faint)
-                }
                 ForEach(view.courses, id: \.0.id) { c, n in
                     row("graduationcap", c.name, "\(n) file\(n == 1 ? "" : "s")", Color(hex: c.color)) { courseId = c.id }
                     .dropDestination(for: String.self) { keys, _ in drop(keys, into: nil, course: c.id) }
@@ -553,7 +550,7 @@ extension DriveView {
 
     private func row(_ icon: String, _ name: String, _ detail: String, _ tint: Color, shared: Bool = false, picture: DriveFile? = nil, _ tap: @escaping () -> Void) -> some View {
         Button(action: tap) {
-            HStack(spacing: 14) {
+            HStack(spacing: 16) {
                 if let f = picture { DriveThumb(file: f, big: false, icon: icon, show: true).frame(width: 34, height: 34).clipped() }
                 else { Image(systemName: icon).font(.system(size: 20)).foregroundStyle(tint).frame(width: 26) }
                 VStack(alignment: .leading, spacing: 2) { T(name, 15, lines: 1); T(detail, 12, H.muted) }

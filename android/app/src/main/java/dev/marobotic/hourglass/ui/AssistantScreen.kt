@@ -48,6 +48,15 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
@@ -117,7 +126,7 @@ private fun assistantToolVerb(tool: String): String = when {
 private fun JSONArray?.list(): List<JSONObject> = this?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } } ?: emptyList()
 
 // "Free · big-pickle", "Claude plan · haiku 5.5", "API · gpt-5-mini" (as on the desktop).
-private fun engineLabel(chat: JSONObject?): String = engineName(chat) + (chat?.takeIf { !it.isNull("effort") }?.optString("effort")?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
+private fun engineLabel(chat: JSONObject?): String = engineName(chat) + " · " + (chat?.takeIf { !it.isNull("effort") }?.optString("effort")?.takeIf { it.isNotBlank() } ?: "Auto")
 
 private fun engineName(chat: JSONObject?): String {
     val m = chat?.optString("model").orEmpty()
@@ -136,10 +145,10 @@ private fun engineName(chat: JSONObject?): String {
 // steps can be opened under each answer. Common requests come back at once
 // (the server answers those itself). The paperclip attaches pictures and files.
 @Composable
-fun AssistantScreen(nav: Nav) {
+fun AssistantScreen(nav: Nav, embedded: Boolean = false, preview: JSONObject? = null) {
     val repo = nav.repo
     val opener = rememberFileOpener(repo)
-    var chat by remember { mutableStateOf<JSONObject?>(null) }
+    var chat by remember { mutableStateOf<JSONObject?>(preview) }
     var pending by remember { mutableStateOf<String?>(null) }   // sent, not in the list yet
     var sending by remember { mutableStateOf(false) }
     var wasBusy by remember { mutableStateOf(false) }
@@ -157,6 +166,9 @@ fun AssistantScreen(nav: Nav) {
     var modelChoices by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var modelProblem by remember { mutableStateOf("") }
     var modelsLoading by remember { mutableStateOf(false) }
+    var headerMenu by remember { mutableStateOf(false) }
+    var attachMenu by remember { mutableStateOf(false) }
+    var visibleCount by remember { mutableIntStateOf(60) }
     var modelSaving by remember { mutableStateOf(false) }
     fun openModels() {
         modelOpen = true; modelsLoading = true; modelProblem = ""; modelChoices = emptyList(); modelSettings = null
@@ -200,10 +212,12 @@ fun AssistantScreen(nav: Nav) {
     val enabled = chat?.optBoolean("enabled", true) != false
 
     val messages = chat?.optJSONArray("messages").list()
-    val shown = messages.let { list ->
+    val allShown = messages.let { list ->
         val p = pending
         if (p != null && list.none { it.optString("role") == "user" && it.optString("text") == p }) list + JSONObject().put("id", "pending").put("role", "user").put("text", p) else list
     }
+    val shown = allShown.takeLast(visibleCount)
+    LaunchedEffect(busy) { nav.assistantBusy = busy }
     // The answer being worked on: its steps show live under Working.
     val current = if (serverBusy) messages.lastOrNull()?.takeIf { it.optString("role") == "assistant" } else null
 
@@ -327,10 +341,10 @@ fun AssistantScreen(nav: Nav) {
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { attach(it) }
 
     // Poll quickly while it works, slowly otherwise; a clock for timers and "Working N s".
-    LaunchedEffect(busy, live) { while (true) { load(); delay(if (live) 60000 else if (busy) 900 else 15000) } }
+    LaunchedEffect(busy, live) { if (preview == null) while (true) { load(); delay(if (live) 60000 else if (busy) 900 else 15000) } }
     // The live stream: text, tools, usage and state arrive as they happen.
     DisposableEffect(Unit) {
-        val job = repo.assistantStream(
+        val job = if (preview == null) repo.assistantStream(
             // The stream does not replay: read the snapshot again after a reconnect.
             onLive = { on -> if (on != live) { live = on; if (on) load() } },
             onEvent = { ev, d ->
@@ -339,13 +353,13 @@ fun AssistantScreen(nav: Nav) {
                 if (c == null || ChatStream.apply(c, ev, d) || (ev == "state" && !d.optBoolean("busy"))) load()
                 rev++
             },
-        )
-        onDispose { job.cancel() }
+        ) else null
+        onDispose { job?.cancel(); nav.assistantBusy = false }
     }
     // Drafts: kept a moment after typing, and when the screen closes.
     val latestInput by rememberUpdatedState(input)
-    LaunchedEffect(input) { delay(400); repo.setAssistantDraft(input) }
-    DisposableEffect(Unit) { onDispose { repo.setAssistantDraft(latestInput) } }
+    LaunchedEffect(input) { if (preview == null) { delay(400); repo.setAssistantDraft(input) } }
+    DisposableEffect(Unit) { onDispose { if (preview == null) repo.setAssistantDraft(latestInput) } }
     LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
     LaunchedEffect(current?.optString("id"), serverBusy) {
         if (serverBusy && current?.optString("id") != statusTurn) {
@@ -357,6 +371,7 @@ fun AssistantScreen(nav: Nav) {
 
     // Stay on the newest message while it grows, unless scrolled up to read.
     val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val atBottom by remember { derivedStateOf { val i = list.layoutInfo; i.visibleItemsInfo.lastOrNull()?.index?.let { it >= i.totalItemsCount - 2 } ?: true } }
     val lastKey = shown.lastOrNull()?.let { it.optString("id") + it.optString("text").length + it.optJSONArray("tools")?.length() + it.optJSONArray("cards")?.length() } + queue.size
     LaunchedEffect(lastKey, busy, current?.optJSONArray("steps")?.length()) {
@@ -399,25 +414,33 @@ fun AssistantScreen(nav: Nav) {
         )
     }
 
-    Column(Modifier.fillMaxSize().background(HColors.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = HColors.fg) }
-            T("Assistant", 18, bold = true)
-            Grow()
-            // Who answers: opens the AI settings.
-            Row(Modifier.clickable { settingsOpen = true }.padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                T(engineLabel(chat), 12, HColors.muted, maxLines = 1, modifier = Modifier.widthIn(max = 160.dp))
-                Icon(Icons.Outlined.ExpandMore, "Choose the AI", tint = HColors.muted, modifier = Modifier.size(16.dp))
+    Column(Modifier.fillMaxSize().background(HColors.bg).then(if (embedded) Modifier else Modifier.statusBarsPadding().navigationBarsPadding()).imePadding()) {
+        Row(Modifier.fillMaxWidth().height(56.dp).borderTop().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!embedded) IconButton({ nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = HColors.fg) }
+            T("✦", 20, HColors.accentInk)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f).clickable { openModels() }) {
+                if (!embedded) T("Assistant", 17, bold = true)
+                T(engineLabel(chat), 12, HColors.muted, maxLines = 1)
+                val usage = current?.optJSONObject("usage") ?: messages.lastOrNull { it.has("usage") }?.optJSONObject("usage")
+                if (usage != null) T("${usage.optLong("input_tokens") + usage.optLong("output_tokens")} tokens", 12, HColors.faint, modifier = Modifier.clickable { usageOpen = true })
             }
-            if (shown.isNotEmpty() && !busy) HButton("New", Modifier.padding(end = 8.dp)) {
-                repo.assistant("POST", "/new") { _, _ -> pending = null; load() }
+            Chip(if (busy) "working" else if (problem != null) "error" else "idle", if (busy || problem != null) HColors.accent else HColors.faint)
+            Box {
+                IconButton({ headerMenu = true }) { Icon(Icons.Outlined.MoreVert, "Assistant menu", tint = HColors.muted) }
+                DropdownMenu(headerMenu, { headerMenu = false }, containerColor = HColors.surface, shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp)) {
+                    DropdownMenuItem(text = { T("New chat") }, enabled = !busy, onClick = { headerMenu = false; repo.assistant("POST", "/new") { _, _ -> pending = null; load() } })
+                    DropdownMenuItem(text = { T("Assistant settings") }, onClick = { headerMenu = false; settingsOpen = true })
+                    DropdownMenuItem(text = { T("Usage") }, onClick = { headerMenu = false; usageOpen = true })
+                }
             }
         }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(HColors.border))
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (shown.isEmpty()) {
                 Column(
-                    Modifier.align(Alignment.Center).padding(24.dp),
+                    Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()).padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     PixelLogo(5.dp)
@@ -425,10 +448,14 @@ fun AssistantScreen(nav: Nav) {
                     if (enabled) {
                         T("It can read and change your notes, schedule, alarms, timers and Drive.", 13, HColors.muted, align = androidx.compose.ui.text.style.TextAlign.Center)
                         Spacer(Modifier.height(4.dp))
-                        for (s in SUGGESTIONS) HButton(s, Modifier.fillMaxWidth()) { send(s) }
+                        for (s in SUGGESTIONS.take(4)) HButton(s, Modifier.fillMaxWidth()) { send(s) }
                     }
                 }
             } else LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), state = list, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                item(key = "history") {
+                    if (allShown.size > shown.size) HButton("Earlier messages", Modifier.fillMaxWidth()) { visibleCount += 60 }
+                    else Spacer(Modifier.height(16.dp))
+                }
                 items(shown, key = { it.optString("id").ifBlank { it.optString("text") } }) { m ->
                     val id = m.optString("id")
                     // The answer still being worked on, with nothing in it yet: the Working line shows instead.
@@ -447,12 +474,14 @@ fun AssistantScreen(nav: Nav) {
                         )
                     }
                 }
-                item(key = "working") { Working(busy, current, now, showSteps, statusWord) { showSteps = !showSteps } }
                 items(queue, key = { "q" + it.optString("id") }) { q ->
                     QueuedRow(q.optString("text"), q.optInt("files")) {
                         repo.assistant("DELETE", "/queue/" + android.net.Uri.encode(q.optString("id"))) { _, _ -> load() }
                     }
                 }
+            }
+            if (!atBottom && shown.isNotEmpty()) HButton("↓ New messages", Modifier.align(Alignment.BottomCenter), primary = true) {
+                scope.launch { list.animateScrollToItem(list.layoutInfo.totalItemsCount - 1) }
             }
         }
 
@@ -466,26 +495,44 @@ fun AssistantScreen(nav: Nav) {
             }
         }
 
+        Working(busy, current, now, showSteps, statusWord) { showSteps = !showSteps }
         // Attached, waiting to be sent
         if (attachments.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (a in attachments) FileChip(a.name, a.mime, if (a.error != null) a.error else if (a.id == null) "Uploading…" else null) { attachments = attachments.filter { it.key != a.key } }
         }
 
         // The message box
-        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.Bottom) {
-            IconButton({ pickFiles.launch(arrayOf("image/*", "*/*")) }, enabled = enabled) { Icon(Icons.Outlined.AttachFile, "Attach pictures or files", tint = HColors.muted) }
-            IconButton({ loadDrive(null, null); driveOpen = true }, enabled = enabled) { Icon(Icons.Outlined.FolderOpen, "Attach from Drive", tint = HColors.muted) }
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().border(1.dp, HColors.border).background(HColors.surface).padding(4.dp), verticalAlignment = Alignment.Bottom) {
+            Box {
+                IconButton({ attachMenu = true }, enabled = enabled) { T("+", 24, HColors.muted) }
+                DropdownMenu(attachMenu, { attachMenu = false }, containerColor = HColors.surface, shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp)) {
+                    DropdownMenuItem(text = { T("Pictures or files") }, onClick = { attachMenu = false; pickFiles.launch(arrayOf("image/*", "*/*")) })
+                    DropdownMenuItem(text = { T("From Drive") }, onClick = { attachMenu = false; loadDrive(null, null); driveOpen = true })
+                    DropdownMenuItem(text = { T("Paste image") }, onClick = {
+                        attachMenu = false
+                        val clip = ctx.getSystemService(android.content.ClipboardManager::class.java).primaryClip
+                        val uris = (0 until (clip?.itemCount ?: 0)).mapNotNull { clip?.getItemAt(it)?.uri }
+                        if (uris.isNotEmpty()) attach(uris) else note = "Copy an image to attach it here."
+                    })
+                }
+            }
             BasicTextField(
                 input, { input = it },
-                Modifier.weight(1f).heightIn(min = 44.dp, max = 140.dp).border(1.dp, HColors.border).background(HColors.surface).padding(horizontal = 12.dp, vertical = 11.dp),
+                Modifier.weight(1f).heightIn(min = 44.dp, max = 180.dp).onPreviewKeyEvent {
+                    if (it.type != KeyEventType.KeyDown) false
+                    else if (it.key == Key.Enter && !it.isShiftPressed) { send(input); true }
+                    else if (it.key == Key.DirectionUp && input.isEmpty() && !busy) {
+                        messages.lastOrNull { m -> m.optString("role") == "user" }?.let { m -> editing = m.optString("id"); input = m.optString("text") }; true
+                    } else false
+                }.padding(horizontal = 8.dp, vertical = 12.dp),
                 enabled = enabled,
                 textStyle = TextStyle(color = HColors.fg, fontFamily = Mono, fontSize = 15.sp, lineHeight = 21.sp),
                 cursorBrush = SolidColor(HColors.accent),
                 decorationBox = { inner -> if (input.isEmpty()) T(if (serverBusy) "Queue another message…" else "Ask Hourglass…", 15, HColors.faint); inner() },
             )
             Spacer(Modifier.width(8.dp))
-            if (busy && input.isBlank() && attachments.none { it.id != null }) HButton("", icon = Icons.Outlined.Stop) { repo.assistant("POST", "/stop") { _, _ -> load() } }
-            else HButton("", primary = true, icon = Icons.AutoMirrored.Outlined.Send, enabled = enabled && !sending && (input.isNotBlank() || attachments.any { it.id != null }) && !uploading) { send(input) }
+            if (busy && input.isBlank() && attachments.none { it.id != null }) IconButton({ repo.assistant("POST", "/stop") { _, _ -> load() } }, Modifier.size(44.dp).background(HColors.surface3)) { Icon(Icons.Outlined.Stop, "Stop", tint = HColors.fg) }
+            else IconButton({ send(input) }, Modifier.size(44.dp).background(HColors.accent), enabled = enabled && !sending && (input.isNotBlank() || attachments.any { it.id != null }) && !uploading) { Icon(Icons.AutoMirrored.Outlined.Send, "Send", tint = HColors.fg) }
         }
         if (mode == "dangerous") T("Dangerous: changes and deletions apply without asking", 11, HColors.accent, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp))
         AssistantComposerChips(engineLabel(chat), mode, onModel = { openModels() }, onMode = { next ->
@@ -538,63 +585,32 @@ internal fun AssistantSnapshotScreen(repo: dev.marobotic.hourglass.data.Repo, va
         )
         else -> emptyList()
     }
-    Column(Modifier.fillMaxSize().background(HColors.bg).statusBarsPadding().navigationBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            T("Assistant", 18, bold = true)
-            Spacer(Modifier.weight(1f))
-            if (variant != "empty") T("New chat", 11, HColors.muted)
-        }
-        if (variant == "empty") {
-            Column(Modifier.weight(1f).fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                PixelLogo(5.dp)
-                Spacer(Modifier.height(12.dp))
-                T("Ask Hourglass to do it for you", 17, bold = true, align = androidx.compose.ui.text.style.TextAlign.Center)
-                T("It can read and change your notes, schedule, alarms, timers and Drive.", 13, HColors.muted, align = androidx.compose.ui.text.style.TextAlign.Center)
-            }
-        } else {
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                messages.forEach { m ->
-                    Message(m, opener, now, stepsShown = false, canShowSteps = true, statusWord = "Simmering", onAction = { _, _ -> }, onToggleSteps = {})
-                }
-                if (variant == "streaming") Working(true, messages.last(), now, false, "Simmering") {}
-            }
-        }
-        if (variant == "dangerous") T("Dangerous: changes and deletions apply without asking", 11, HColors.accent, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
-        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).heightIn(min = 46.dp).border(1.dp, HColors.border).background(HColors.surface).padding(12.dp)) {
-            T("Ask Hourglass…", 14, HColors.faint)
-        }
-        AssistantComposerChips("Claude plan · Haiku 5.5", if (variant == "dangerous") "dangerous" else "auto", onModel = {}, onMode = {})
-    }
+    AssistantScreen(remember { Nav(repo) }, preview = remember(variant) {
+        JSONObject().put("messages", JSONArray(messages)).put("enabled", true).put("engine", "claude").put("model", "claude-haiku-5-5")
+            .put("effort", "medium").put("mode", if (variant == "dangerous") "dangerous" else "auto").put("busy", variant == "streaming")
+    })
 }
 
 // A message new on screen rises in, once.
 @Composable
 private fun Rise(animate: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val motion = LocalMotionEnabled.current
     val p = remember { Animatable(if (animate) 0f else 1f) }
-    LaunchedEffect(Unit) { if (animate) p.animateTo(1f, tween(300, easing = FastOutSlowInEasing)) }
-    Box(modifier.graphicsLayer { alpha = p.value; translationY = (1 - p.value) * 16.dp.toPx() }) { content() }
+    LaunchedEffect(Unit) { if (animate) p.animateTo(1f, tween(if (motion) HMotion.chat else 0, easing = HMotion.spring)) }
+    Box(modifier.graphicsLayer { alpha = p.value; translationY = (1 - p.value) * 10.dp.toPx() }) { content() }
 }
 
 // While it works: three dots bouncing in turn, the seconds, and its steps live.
 @Composable
 private fun Working(busy: Boolean, current: JSONObject?, now: Long, showSteps: Boolean, statusWord: String, onToggle: () -> Unit) {
+    val motion = LocalMotionEnabled.current
     AnimatedVisibility(busy, enter = fadeIn(tween(200)) + expandVertically(), exit = fadeOut(tween(150)) + shrinkVertically()) {
         Column(Modifier.padding(start = 14.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                val t = rememberInfiniteTransition(label = "dots")
-                val spin by t.animateFloat(0f, 360f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "status-spin")
-                Row(Modifier.height(14.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.Bottom) {
-                    for (i in 0 until 3) {
-                        val y by t.animateFloat(0f, 0f, infiniteRepeatable(keyframes {
-                            durationMillis = 1200
-                            0f at i * 140
-                            -6f at i * 140 + 220
-                            0f at i * 140 + 480
-                        }, RepeatMode.Restart), label = "dot$i")
-                        Box(Modifier.offset(y = y.dp).size(7.dp).clip(CircleShape).background(listOf(HColors.accent, HColors.orange, HColors.gold)[i]))
-                    }
-                }
-                Spacer(Modifier.width(12.dp))
+                var frame by remember { mutableIntStateOf(4) }
+                LaunchedEffect(motion) { if (motion) while (true) { delay(1200L / 7); frame = (frame + 1) % 7 } }
+                T(listOf("·", "✢", "✳", "✶", "✻", "✽", "✻")[frame], 20, HColors.accentInk)
+                Spacer(Modifier.width(8.dp))
                 val tools = current?.optJSONArray("tools").list()
                 val running = tools.asReversed().firstOrNull { it.optString("status") == "running" }
                 val status = when {
@@ -603,13 +619,11 @@ private fun Working(busy: Boolean, current: JSONObject?, now: Long, showSteps: B
                     else -> "$statusWord…"
                 }
                 val elapsed = current?.optLong("time")?.takeIf { it > 0 }?.let { assistantElapsed(now - it) }.orEmpty()
-                Icon(Icons.Outlined.Sync, null, Modifier.size(14.dp).rotate(spin), tint = HColors.accent)
-                Spacer(Modifier.width(8.dp))
-                T(status, 13, HColors.accent)
-                if (elapsed.isNotBlank()) T(elapsed, 11, HColors.faint)
+                T(status, 13, HColors.accentInk, maxLines = 1, modifier = Modifier.weight(1f))
+                if (elapsed.isNotBlank()) T(elapsed, 12, HColors.faint)
                 if (current != null) {
                     Spacer(Modifier.width(12.dp))
-                    T((if (showSteps) "▴" else "▾") + " What it's doing", 12, HColors.faint, modifier = Modifier.clickable(onClick = onToggle))
+                    T(if (showSteps) "▴ Steps" else "▾ Steps", 12, HColors.faint, modifier = Modifier.clickable(onClick = onToggle).padding(8.dp))
                 }
             }
             if (showSteps && current != null) StepList(current.optJSONArray("steps").list())
@@ -630,10 +644,8 @@ private fun Message(m: JSONObject, opener: FileOpener, now: Long, stepsShown: Bo
         } }
         return
     }
-    // The red bar on the left is drawn behind, not measured: a card with a lazy
-    // or BoxWithConstraints layout (the day card) can't be measured intrinsically.
-    LongPressMenu(menu, Modifier.fillMaxWidth()) { Row(Modifier.fillMaxWidth().drawBehind { drawRect(HColors.accent, size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height)) }) {
-        Column(Modifier.padding(start = 15.dp, top = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    LongPressMenu(menu, Modifier.fillMaxWidth()) { Row(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // What it did, one line per tool: a spinner, then a tick that pops in.
             for (t in m.optJSONArray("tools").list()) ToolRow(t)
             // What it did, drawn.
@@ -651,17 +663,20 @@ private fun Message(m: JSONObject, opener: FileOpener, now: Long, stepsShown: Bo
                 }
                 if (parts.isNotEmpty()) T(parts.joinToString("  ·  "), 10, HColors.faint)
             }
-            m.optString("error").takeIf { it.isNotBlank() && it != "null" }?.let { T(it, 13, HColors.accent) }
+            m.optString("error").takeIf { it.isNotBlank() && it != "null" }?.let { T(it, 13, HColors.accentInk, modifier = Modifier.fillMaxWidth().border(1.dp, HColors.accent).background(HColors.accent.copy(alpha = 0.14f)).padding(12.dp)) }
             // How it got there.
             val steps = m.optJSONArray("steps").list()
             if (steps.isNotEmpty() && canShowSteps) {
                 val thinking = steps.filter { it.optString("text").startsWith("Thinking:") }.ifEmpty { steps }
                 val span = if (thinking.size > 1) thinking.last().optLong("at") - thinking.first().optLong("at") else 0L
-                val caption = pastAssistantStatus(statusWord) + if (span >= 1000) " for ${assistantElapsed(span)}" else ""
+                val caption = "Thought" + if (span >= 1000) " for ${assistantElapsed(span)}" else ""
                 Row(Modifier.clickable(onClick = onToggleSteps).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     T(if (stepsShown) "Hide $caption" else "Show $caption", 11, HColors.faint)
                 }
                 AnimatedVisibility(stepsShown, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) { StepList(thinking) }
+            }
+            if (menu.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                menu.filter { it.first != "Copy as Markdown" }.forEach { (label, action) -> T(label.removeSuffix(" in reply"), 12, HColors.muted, modifier = Modifier.clickable(onClick = action).padding(vertical = 12.dp)) }
             }
         }
     } }
@@ -673,8 +688,8 @@ private fun PendingActionCard(action: JSONObject, onAction: (String, String) -> 
         T(action.optString("summary").ifBlank { "Action needs your approval" }, 12)
         Spacer(Modifier.height(8.dp))
         if (action.optString("status") == "pending") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            HButton("Apply", primary = true) { onAction(action.optString("id"), "apply") }
-            HButton("Skip") { onAction(action.optString("id"), "skip") }
+            HButton("Approve", primary = true) { onAction(action.optString("id"), "apply") }
+            HButton("Decline") { onAction(action.optString("id"), "skip") }
         } else T(action.optString("status").uppercase(), 10, HColors.muted, spacing = 1.0)
     }
 }
@@ -693,14 +708,9 @@ private fun FileResultChip(file: JSONObject, opener: FileOpener) {
 private fun AssistantComposerChips(engine: String, mode: String, onModel: () -> Unit, onMode: (String) -> Unit, context: Double? = null, onContext: () -> Unit = {}) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.border(1.dp, HColors.border).background(HColors.surface2).clickable(onClick = onModel).padding(horizontal = 10.dp, vertical = 7.dp)) {
-            T("$engine  ▾", 10, HColors.fg, maxLines = 1)
+        Box(Modifier.clickable(onClick = onModel).padding(vertical = 12.dp)) {
+            T("$engine  ▾", 12, HColors.muted, maxLines = 1)
         }
-        // Plan: it can look but not change anything.
-        Box(
-            Modifier.border(1.dp, if (mode == "plan") HColors.accent else HColors.border).background(if (mode == "plan") HColors.accent else HColors.surface2)
-                .clickable { onMode(if (mode == "plan") "auto" else "plan") }.padding(horizontal = 10.dp, vertical = 7.dp),
-        ) { T("Plan", 10, if (mode == "plan") HColors.bg else HColors.fg, bold = mode == "plan", maxLines = 1) }
         if (context != null && !context.isNaN()) ContextMeter(context, onContext)
         Box {
             Box(

@@ -18,7 +18,7 @@ struct RemindersView: View {
             ZStack(alignment: .bottomTrailing) {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        if open.isEmpty { T("No reminders. Tap the bell to add one, or ask the assistant: \"remind me to call mom at 6\".", 13, H.muted) }
+                        
                         ForEach(open, id: \.0.id) { item in row(item.0, item.1, clock) }
                         if !done.isEmpty {
                             HStack {
@@ -35,7 +35,7 @@ struct RemindersView: View {
                         }
                         Spacer(minLength: 72)
                     }
-                    .padding(.horizontal, 18).padding(.vertical, 12)
+                    .padding(.horizontal, 16).padding(.vertical, 12)
                 }
                 Fab(icon: "bell.badge") { sheets.reminder = ReminderDraft(reminder: nil) }
             }
@@ -47,7 +47,7 @@ struct RemindersView: View {
         Card(stripe: s.overdue ? H.accent : nil, live: ("reminder:\(r.id)", "\(r.updated_at)")) {
             HStack(spacing: 12) {
                 Button { store.reminderDone(r.id, !s.done) } label: {
-                    Image(systemName: s.done ? "checkmark.circle.fill" : "circle").font(.system(size: 24)).foregroundStyle(s.done ? H.teal : H.muted)
+                    Image(systemName: s.done ? "checkmark.square.fill" : "square").font(.system(size: 24)).foregroundStyle(s.done ? H.teal : H.muted)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     T(r.label, 15, bold: !s.done, lines: 2)

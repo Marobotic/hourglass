@@ -87,7 +87,7 @@ fun NoteRow(n: JSONObject, course: JSONObject? = null, onClick: () -> Unit) {
             if (course != null) T(course.optString("name"), 12, hex(course.optString("color")), maxLines = 1)
         }
         val preview = dev.marobotic.hourglass.core.NoteFormat.preview(n.optString("body"), 400)
-        if (preview.isNotEmpty()) { Spacer(Modifier.height(4.dp)); T(preview, 13, HColors.muted, maxLines = 2) }
+        if (preview.isNotEmpty()) { Spacer(Modifier.height(8.dp)); androidx.compose.material3.Text(preview, fontFamily = Prose, fontSize = androidx.compose.ui.unit.TextUnit(14f, androidx.compose.ui.unit.TextUnitType.Sp), color = HColors.muted, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
     }
 }
 
@@ -124,38 +124,20 @@ fun NowScreen(nav: Nav, version: Int, clock: Long) {
         repo.alarms().mapNotNull { a -> dev.marobotic.hourglass.core.Alarms.next(a, cs, es, clock, zone)?.let { a to it } }.minByOrNull { it.second }
     }
     val timer = remember(version) { repo.timers().firstOrNull { it.optString("state") != "idle" } }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 88.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
         item {
             Column {
-                T(Dates.long(today), 14, HColors.muted)
-                T(Dates.clock(clock, zone), 42, bold = true)
+                T(Dates.long(today), 15, HColors.muted)
+                RollingNumber(Dates.clock(clock, zone), 48)
             }
         }
         item {
-            val live = current != null && clock >= current.startMs
-            HCard(Modifier.fillMaxWidth(), stripe = current?.let { hex(it.first.color) } ?: HColors.border) {
-                T(when { current == null -> "DAY OFF"; live -> "NOW"; current.first.date == today -> "NEXT"; else -> "NEXT · " + Dates.short(current.first.date).uppercase() },
-                    12, if (live) HColors.accent else HColors.muted, bold = true, spacing = 2.0)
-                Spacer(Modifier.height(8.dp))
-                T(current?.first?.title ?: "Heyyy, your day is off!", 26, bold = true)
-                if (current == null && repo.courses().isNotEmpty()) T("Nothing on today or in the next 12 hours.", 14, HColors.muted)
-                if (current != null) {
-                    Spacer(Modifier.height(6.dp))
-                    T(Dates.range(current.startTime, current.endTime) + (current.first.location?.let { "   $it" } ?: ""), 18, bold = true)
-                    current.first.teacher?.let { T(it.substringBefore(","), 14, HColors.muted) }
-                    Spacer(Modifier.height(4.dp))
-                    T(if (live) Dates.left((current.endMs - clock + 59_999) / 60_000) else "Starts " + Dates.relative((current.startMs - clock + 59_999) / 60_000), 14, if (live) HColors.accent else HColors.muted)
-                    if (current.first.courseId != null) {
-                        Spacer(Modifier.height(12.dp))
-                        HButton("Notes for this class", primary = true, icon = Icons.Outlined.EditNote) {
-                            // Opens this session's note when there is one, so a tap never makes a second.
-                            nav.sessionNote(current.first, dev.marobotic.hourglass.core.Now.sessionNotes(repo.notes(), current.first).session)
-                        }
-                    }
-                } else if (repo.courses().isEmpty()) {
-                    Spacer(Modifier.height(12.dp))
-                    HButton("Add a course", primary = true, icon = Icons.Outlined.Add) { nav.sheets.course = true to null }
-                }
+            if (current != null) Hero(nav, current.first.copy(endTime = current.endTime, endMs = current.endMs), dev.marobotic.hourglass.core.Now.sessionNotes(repo.notes(), current.first).session, clock)
+            else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                T("Nothing else today", 15, HColors.muted)
+                val tomorrow = repo.occurrences(today.plusDays(1), today.plusDays(1)).firstOrNull { it.mark != "off" }
+                tomorrow?.let { T("Tomorrow · ${Dates.t(it.startTime)} · ${it.title}", 13, HColors.muted) }
+                if (repo.courses().isEmpty()) HButton("Add a course", primary = true) { nav.sheets.course = true to null }
             }
         }
         if (later.isNotEmpty()) item {
@@ -164,25 +146,11 @@ fun NowScreen(nav: Nav, version: Int, clock: Long) {
                 for (b in later) TimelineRow(b.first.copy(endTime = b.endTime, endMs = b.endMs), clock) { nav.sheets.session = b.first }
             }
         }
-        item {
+        if (todayNotes.isNotEmpty()) item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 T("NOTES FOR TODAY", 12, HColors.muted, bold = true, spacing = 2.0)
-                if (todayNotes.isEmpty()) T("Nothing yet. Notes you take in class show up here.", 13, HColors.faint)
-                for (pair in todayNotes.chunked(2)) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (n in pair) {
-                        val c = repo.course(n.str("course_id"))
-                        val tint = c?.let { hex(it.optString("color")) }
-                        Column(
-                            Modifier.weight(1f).background(tint?.copy(alpha = 0.14f) ?: HColors.surface).border(1.dp, tint?.copy(alpha = 0.45f) ?: HColors.border).clickable { nav.openNote(n) }.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            if (n.optString("title").isNotBlank()) T(n.optString("title"), 14, bold = true, maxLines = 1)
-                            if (n.optString("body").isNotBlank()) T(dev.marobotic.hourglass.core.NoteFormat.plainText(n.optString("body")), 13, HColors.fg.copy(alpha = 0.85f), maxLines = 4)
-                            T(listOfNotNull(c?.let { it.optString("name") }, if (n.str("session_date") == today.toString()) "Today" else n.str("session_date")?.let { "Last class · " + Dates.short(java.time.LocalDate.parse(it)) }).joinToString("  ·  "), 11, tint ?: HColors.muted, bold = true, maxLines = 1)
-                        }
-                    }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                }
+                for (n in todayNotes) NoteRow(n, repo.course(n.str("course_id"))) { nav.openNote(n) }
+                HButton("+ New note", Modifier.fillMaxWidth()) { nav.openNote(repo.addNote(current?.first?.courseId, today, current?.first?.eventId)) }
             }
         }
         if (alarm != null || timer != null) item {
@@ -211,18 +179,14 @@ private fun Hero(nav: Nav, f: Occ, session: List<JSONObject>, clock: Long) {
     val state = f.state(clock)
     val live = state == "live"
     val color = hex(f.color)
-    val pulse by rememberInfiniteTransition(label = "p").animateFloat(1f, 0.25f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "a")
+    val pulse = if (live && LocalMotionEnabled.current) rememberInfiniteTransition(label = "live").animateFloat(0f, 0.09f, infiniteRepeatable(tween(1200, easing = HMotion.ease), RepeatMode.Reverse), label = "wash").value else 0f
     HCard(Modifier.fillMaxWidth(), stripe = color) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (live) { Box(Modifier.size(8.dp).alpha(pulse).clip(RectangleShape).background(HColors.accent)); Spacer(Modifier.width(8.dp)) }
-            T(when (state) { "live" -> "LIVE NOW"; "ended" -> "JUST ENDED"; else -> "UP NEXT" }, 11, if (live) HColors.accent else HColors.muted, bold = true, spacing = 1.6)
-            Spacer(Modifier.width(8.dp))
-            Chip(kindLabel(f.kind), color)
-            Grow()
-            T(Dates.range(f.startTime, f.endTime), 14, HColors.muted)
+            Chip((if (live) "LIVE · " else "NEXT · ") + kindLabel(f.kind), if (live) HColors.accent else color)
         }
         Spacer(Modifier.height(8.dp))
-        T(f.title, 28, bold = true)
+        T(f.title, 28, bold = true, modifier = Modifier.background(HColors.accent.copy(alpha = pulse)))
+        T(Dates.range(f.startTime, f.endTime), 14, HColors.muted)
         if (f.location != null || f.courseCode != null) {
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -238,7 +202,7 @@ private fun Hero(nav: Nav, f: Occ, session: List<JSONObject>, clock: Long) {
             }
         }
         Spacer(Modifier.height(12.dp))
-        Box(Modifier.fillMaxWidth().height(6.dp).clip(RectangleShape).background(HColors.surface2)) {
+        Box(Modifier.fillMaxWidth().height(3.dp).clip(RectangleShape).background(HColors.surface3)) {
             Box(Modifier.fillMaxWidth(if (live) f.progress(clock) else 0f).fillMaxHeight().clip(RectangleShape).background(color))
         }
         Spacer(Modifier.height(6.dp))
@@ -246,11 +210,13 @@ private fun Hero(nav: Nav, f: Occ, session: List<JSONObject>, clock: Long) {
             "live" -> Dates.left((f.endMs - clock + 59_999) / 60_000)
             "ended" -> "Ended ${Dates.t(f.endTime)}. Good time to tidy your notes."
             else -> "Starts " + Dates.relative((f.startMs - clock + 59_999) / 60_000)
-        }, 12, HColors.muted)
+        }, 14, if (live) HColors.accentInk else HColors.muted)
         Spacer(Modifier.height(12.dp))
+        HButton("Notes for this class", Modifier.fillMaxWidth(), primary = true, icon = Icons.Outlined.EditNote) { nav.sessionNote(f, session) }
+        Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            HButton(if (session.isNotEmpty()) "Open today's note" else "Start today's note", Modifier.weight(1f), primary = true, icon = Icons.Outlined.EditNote) { nav.sessionNote(f, session) }
-            HButton("", icon = Icons.Outlined.FolderOpen) { nav.sheets.session = f }
+            HButton("Mark attendance", Modifier.weight(1f)) { nav.sheets.session = f }
+            HButton("···") { nav.sheets.session = f }
         }
     }
 }
@@ -284,20 +250,24 @@ fun TimerCard(nav: Nav, t: JSONObject, clock: Long, big: Boolean = false) {
     HCard(Modifier.fillMaxWidth(), stripe = if (big) (if (running) HColors.accent else HColors.faint) else null, live = "timer:${t.optString("id")}" to t.optLong("updated_at").toString()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                T(Dates.countdown(remain), if (big) 34 else 22, if (running) HColors.fg else HColors.muted, bold = true)
+                RollingNumber(Dates.countdown(remain), if (big) 64 else 28, if (running) HColors.fg else HColors.muted)
                 T(t.optString("label") + if (!running) "  ·  paused" else "", 12, HColors.muted, maxLines = 1)
             }
             // Starting it again: a little burst.
             IconButton({ if (running) nav.repo.pauseTimer(t) else { nav.repo.resumeTimer(t); Motion.burstAt(where) } }, Modifier.onGloballyPositioned { where = it }) {
                 Icon(if (running) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, tint = HColors.fg)
             }
-            IconButton({ nav.repo.stopTimer(t.id) }) { Icon(Icons.Outlined.Close, null, tint = HColors.muted) }
+            if (!big) IconButton({ nav.repo.stopTimer(t.id) }) { Icon(Icons.Outlined.Close, "Delete timer", tint = HColors.muted) }
         }
         if (big) {
             val frac = (remain.toFloat() / maxOf(1, t.optInt("duration_s"))).coerceIn(0f, 1f)
             Spacer(Modifier.height(8.dp))
-            Box(Modifier.fillMaxWidth().height(4.dp).clip(RectangleShape).background(HColors.surface2)) {
-                Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(HColors.accent))
+            Box(Modifier.fillMaxWidth().height(8.dp).squareProgress(frac))
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HButton("+1 min", Modifier.weight(1f)) { nav.repo.addMinute(t) }
+                HButton("Reset", Modifier.weight(1f)) { nav.repo.restartTimer(t) }
+                IconButton({ nav.repo.stopTimer(t.id) }) { Icon(Icons.Outlined.Delete, "Delete timer", tint = HColors.muted) }
             }
         }
     }
@@ -339,12 +309,11 @@ fun TimeScreen(nav: Nav, version: Int, clock: Long) {
     }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = ScreenPadding, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (alarms.isEmpty()) item { T("No alarms yet. Tap + to add one, at a time or before a course.", 13, HColors.muted) }
             items(alarms, key = { it.first.id }) { (a, next) ->
                 val on = a.optInt("enabled") == 1
                 HCard(Modifier.fillMaxWidth().alpha(if (on) 1f else 0.55f), live = "alarm:${a.id}" to a.optLong("updated_at").toString()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        T(a.str("time")?.let { Dates.t(it) } ?: next?.let { Dates.clock(it, repo.zone) } ?: "—", 26, bold = true, modifier = Modifier.weight(1f))
+                        T(a.str("time")?.let { Dates.t(it) } ?: next?.let { Dates.clock(it, repo.zone) } ?: "—", 28, bold = true, modifier = Modifier.weight(1f))
                         var where by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
                         // Switching one on: a little burst.
                         Box(Modifier.onGloballyPositioned { where = it }) { Toggle(on) { repo.setAlarmEnabled(a.id, it); if (it) Motion.burstAt(where) } }
@@ -360,6 +329,7 @@ fun TimeScreen(nav: Nav, version: Int, clock: Long) {
                         else -> days.joinToString(", ") { Dates.WEEKDAYS[it - 1] }
                     }
                     T(sub + (next?.let { "  ·  next " + Dates.short(Dates.local(it, repo.zone).toLocalDate()) } ?: ""), 12, HColors.muted, maxLines = 1)
+                    if (days.isNotEmpty()) { Spacer(Modifier.height(8.dp)); DayToggles(days) { repo.store.upsert("alarms", mapOf("days" to org.json.JSONArray(it)), a.id) } }
                 }
             }
             item { Spacer(Modifier.height(72.dp)) }
@@ -381,18 +351,22 @@ fun TimersScreen(nav: Nav, version: Int, clock: Long) {
     var length by rememberSaveable { mutableStateOf(25) }
     var dialog by remember { mutableStateOf<Boolean?>(null) } // false: length, true: for later
     LazyColumn(Modifier.fillMaxSize(), contentPadding = ScreenPadding, horizontalAlignment = Alignment.CenterHorizontally) {
-        item { Spacer(Modifier.height(48.dp)) }
-        item { T(current?.optString("label") ?: "Tap the time to change it", 14, HColors.muted) }
-        item {
-            T(Dates.countdown(current?.let { repo.timerLeft(it, clock) } ?: length * 60L), 76, if (current != null) HColors.fg else HColors.muted, bold = true,
-                modifier = Modifier.clickable(enabled = current == null) { dialog = false }.padding(vertical = 8.dp))
+        item { Section("Quick timers") }
+        item { Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (m in listOf(5, 10, 25, 50)) HButton("$m min") { repo.startTimer(m * 60, "") }
+            HButton("Custom") { dialog = false }
+        } }
+        items(all.filter { it !in upcoming }, key = { it.id }) { t ->
+            Spacer(Modifier.height(16.dp))
+            TimerCard(nav, t, clock, big = true)
         }
         item {
+            Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                HButton(if (current != null) "Stop timer" else "Start timer", Modifier.width(200.dp), primary = true, icon = if (current != null) Icons.Outlined.Close else Icons.Outlined.PlayArrow) {
-                    if (current != null) repo.stopTimer(current.id) else repo.startTimer(length * 60, "")
+                HButton("Start $length min", Modifier.weight(1f), primary = true, icon = Icons.Outlined.PlayArrow) {
+                    repo.startTimer(length * 60, "")
                 }
-                HButton("", icon = Icons.Outlined.Add) { dialog = true }
+                HButton("Later", icon = Icons.Outlined.Add) { dialog = true }
             }
         }
         if (upcoming.isNotEmpty()) item { Spacer(Modifier.height(28.dp)); Section("Upcoming", modifier = Modifier.fillMaxWidth()) }
@@ -489,7 +463,7 @@ fun ClockScreen(nav: Nav, version: Int, clock: Long) {
                     T(c.optString("label"), 16, bold = true, modifier = Modifier.weight(1f))
                     if (isHome) Chip("App time", HColors.accent) else IconButton({ repo.removeClock(c.optString("id")) }) { Icon(Icons.Outlined.Close, "Remove", tint = HColors.faint) }
                 }
-                T(Dates.t("%02d:%02d".format(t.hour, t.minute)), 34, bold = true)
+                RollingNumber(Dates.t("%02d:%02d".format(t.hour, t.minute)), 28)
                 T(day + if (isHome) "" else "  ·  " + (if (diff == 0) "same time" else (if (diff > 0) "+" else "−") + "${kotlin.math.abs(diff) / 60}" + (if (kotlin.math.abs(diff) % 60 != 0) ":%02d".format(kotlin.math.abs(diff) % 60) else "") + " h"), 14, HColors.muted)
                 if (!isHome) {
                     Spacer(Modifier.height(8.dp))

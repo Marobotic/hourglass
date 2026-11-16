@@ -178,7 +178,7 @@ struct AssistantSettingsSheet: View {
                     if !note.isEmpty { T(note, 12, H.muted) }
                     if !error.isEmpty { T(error, 13, H.accent) }
                 }
-                .padding(18)
+                .padding(16)
             }
             .background(H.bg)
             .navigationTitle("Assistant AI")
