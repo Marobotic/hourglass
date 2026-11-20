@@ -43,7 +43,7 @@
 .note-tools .btn.active { background: var(--surface2); color: var(--fg); }
 .tsep { width: 1px; height: 22px; margin: 0 4px; background: var(--border); }
 .note-body { min-height: 50vh; padding: 8px 0 120px; outline: none; font: 15px/1.7 "Inter", var(--sans); color: var(--fg); caret-color: var(--accent); overflow-wrap: anywhere; white-space: pre-wrap; cursor: text; }
-.note-body.blank > .ln:first-child::after { content: "Write something…"; position: absolute; left: 0; top: 0; color: var(--faint); pointer-events: none; }
+.note-body.blank > .ln[data-k="p"]:first-child::after { content: "Write something…"; position: absolute; left: 0; top: 0; color: var(--faint); pointer-events: none; }
 .note-body .ln { position: relative; min-height: 1.7em; padding-left: calc(var(--ind, 0) * 24px); }
 .note-body .ln[data-i="1"] { --ind: 1; } .note-body .ln[data-i="2"] { --ind: 2; } .note-body .ln[data-i="3"] { --ind: 3; }
 .note-body .ln[data-i="4"] { --ind: 4; } .note-body .ln[data-i="5"] { --ind: 5; } .note-body .ln[data-i="6"] { --ind: 6; }

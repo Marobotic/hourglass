@@ -360,6 +360,7 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
   let savedRange = null;
   const selectionChanged = () => {
     const s = sel();
+    if (typingAt && typingAt !== JSON.stringify(bookmark())) typingFormat = typingAt = null;
     if (s.rangeCount && root.contains(s.anchorNode)) savedRange = s.getRangeAt(0).cloneRange();
   };
   document.addEventListener('selectionchange', selectionChanged);
