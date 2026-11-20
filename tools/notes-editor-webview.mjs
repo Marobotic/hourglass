@@ -59,7 +59,7 @@ try {
     const { createEditor } = await import(${JSON.stringify(moduleUrl(resolve(root, 'desktop/ui/editor.js')))});
     const style = document.createElement('style'); style.textContent=${JSON.stringify(readFileSync(resolve(root,'desktop/ui/css/notes.css'),'utf8'))}; document.head.append(style);
     window.changes=0;
-    window.ed=createEditor({onChange:()=>changes++,fileUrl:id=>'http://127.0.0.1:1/'+id});
+    window.ed=createEditor({onChange:()=>changes++,onOpenFile:id=>window.lastOpened=id,fileUrl:id=>'http://127.0.0.1:1/'+id});
     document.querySelector('.note-body').replaceWith(ed.el);
     window.pick=(a,x,b=a,y=x)=>{
       const point=(i,off)=>{const l=ed.el.children[i];const w=document.createTreeWalker(l,NodeFilter.SHOW_TEXT);let n;while(n=w.nextNode()){if(off<=n.length)return[n,off];off-=n.length;}return[l,0];};
@@ -158,6 +158,8 @@ try {
     assert.ok((await md()).includes('[outline.pdf](hgfile:'));
     await select(2,0); await key('Backspace'); assert.equal(await md(),'before\n');
     await key('z',2); assert.ok((await md()).includes('[outline.pdf](hgfile:'));
+    await js("ed.el.querySelector('.file-chip').click()");
+    assert.equal(await js('window.lastOpened'),'11111111-2222-3333-4444-555555555555');
     await js('ed.el.focus();getSelection().setBaseAndExtent(ed.el,1,ed.el,1)'); await key('Enter');
     assert.equal(await js('getSelection().anchorNode.closest?.(".media") || getSelection().anchorNode.parentElement?.closest(".media")'),null);
   });

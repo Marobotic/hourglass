@@ -33,9 +33,8 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
   function lineEl(l) {
     if (l.kind === 'image' || l.kind === 'file') {
       const el = h('div', { class: 'ln media', contenteditable: 'false', 'data-k': l.kind, 'data-id': l.file.id || null, 'data-url': l.file.url || null, 'data-name': l.file.name || '' });
-      if (l.kind === 'image') el.append(h('img', { src: l.file.id ? fileUrl(l.file.id) : l.file.url, alt: l.file.name, draggable: 'false', onerror: (e) => e.currentTarget.classList.add('broken') }));
+      if (l.kind === 'image') el.append(h('img', { src: l.file.id ? fileUrl(l.file.id) : l.file.url, alt: l.file.name, draggable: 'false' }));
       else el.append(h('span', { class: 'file-chip' }, h('i', { class: 'ic', text: '\u{f0c6}' }), l.file.name || 'File'));
-      el.addEventListener('click', () => (l.file.id ? onOpenFile?.(l.file.id) : window.open(l.file.url)));
       return el;
     }
     const el = h('div', { class: 'ln', 'data-k': l.kind });
@@ -571,9 +570,17 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
     }
   });
   root.addEventListener('click', (e) => {
+    const media = e.target.closest?.('.media');
+    if (media?.parentNode === root) {
+      if (media.dataset.id) onOpenFile?.(media.dataset.id);
+      else if (safeUrl(media.dataset.url)) window.open(media.dataset.url);
+    }
     const a = e.target.closest?.('a[href]');
     if (a && (e.ctrlKey || e.metaKey || !root.isContentEditable)) e.preventDefault();
   });
+  // Delegation also works for nodes restored from an undo snapshot.
+  root.addEventListener('error', e => { if (e.target.matches('.media img')) e.target.classList.add('broken'); }, true);
+  root.addEventListener('load', e => { if (e.target.matches('.media img')) e.target.classList.remove('broken'); }, true);
 
   return {
     el: root,
