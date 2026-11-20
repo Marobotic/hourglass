@@ -1,4 +1,4 @@
-# Hourglass for Windows, built on this PC: the same steps as
+# Hourglass for Windows, built on marolaptop: the same steps as
 # .github/workflows/windows.yml, so a change can be tried on Windows without
 # waiting for GitHub. Releases still come from the workflow.
 #
@@ -72,7 +72,7 @@ try {
   # --- the window: Tauri 2 (desktop\), built here; no Qt any more (0.3) ---
   Push-Location (Join-Path $src 'desktop')
   try {
-    & npm ci --no-audit --no-fund
+    & npm.cmd ci --no-audit --no-fund
     if ($LASTEXITCODE -ne 0) { throw 'desktop npm ci failed' }
     & node build.mjs
     if ($LASTEXITCODE -ne 0) { throw 'desktop UI build failed' }
@@ -103,7 +103,7 @@ try {
   Step 'Cloud Files helper (cargo)'
   Push-Location (Join-Path $src 'server')
   try {
-    & npm ci --omit=dev --no-audit --no-fund
+    & npm.cmd ci --omit=dev --no-audit --no-fund
     if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
   } finally { Pop-Location }
   Copy-Item (Join-Path $src 'core') (Join-Path $d 'core') -Recurse

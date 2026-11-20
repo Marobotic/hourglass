@@ -18,7 +18,7 @@ const WEB = Number(opt('--web', 5179));
 const dir = opt('--data') || mkdtempSync(join(tmpdir(), 'hg-dev-'));
 const fresh = !opt('--data');
 
-const env = { ...process.env, HOURGLASS_PORT: String(PORT), HOURGLASS_DATA: join(dir, 'data'), HOURGLASS_CONFIG: join(dir, 'config'), HOURGLASS_UPDATE_FEED: 'off', HOURGLASS_TEST_WINDOW: '1' };
+const env = { ...process.env, HOURGLASS_PORT: String(PORT), HOURGLASS_DATA: join(dir, 'data'), HOURGLASS_CONFIG: join(dir, 'config'), HOURGLASS_COURSES_DIR: join(dir, 'courses'), HOURGLASS_SILENT: '1', HOURGLASS_UPDATE_FEED: 'off', HOURGLASS_TEST_WINDOW: '1' };
 const svc = spawn(process.execPath, [join(ROOT, 'windows/sidecar/hourglassd.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
 svc.stdout.on('data', (d) => process.env.DEBUG && process.stdout.write(d));
 svc.stderr.on('data', (d) => process.stderr.write(d));

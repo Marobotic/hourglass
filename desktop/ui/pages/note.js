@@ -15,6 +15,8 @@ export default {
     let info = null;
     let saveTimer = 0;
     let saving = Promise.resolve();
+    let writes = 0;
+    let loadedMd = ''; // the editor's own Markdown for the body it last loaded: unchanged since then = nothing to save
     const status = h('span', { class: 'note-status faint' });
     const setStatus = (t, cls = '') => { status.textContent = t; status.className = `note-status ${cls || 'faint'}`; };
 
@@ -29,21 +31,48 @@ export default {
     titleF.addEventListener('input', () => edited());
     titleF.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); editor.focus(false); } });
 
+    function load(md) { editor.load(md); loadedMd = editor.markdown(); }
     function edited() { setStatus('Edited'); clearTimeout(saveTimer); saveTimer = setTimeout(save, 600); }
     function save() {
       clearTimeout(saveTimer);
+      saveTimer = 0;
+      writes++;
       const md = editor.markdown();
-      const patch = {};
-      if (titleF.value !== savedTitle) patch.title = titleF.value;
-      if (md !== savedBody) patch.body = md;
-      if (!Object.keys(patch).length) { if (status.textContent === 'Edited') setStatus('Saved'); return saving; }
-      savedBody = md;
-      savedTitle = titleF.value;
-      setStatus('Saving…');
-      saving = api.put('/api/notes/' + current.id, patch).then((n) => { if (n) current = { ...current, ...n }; setStatus('Saved'); }).catch(() => setStatus('Not saved', 'overdue'));
+      const title = titleF.value;
+      // Compare with the last acknowledged save when this request reaches the queue.
+      // Failed writes must stay dirty, so Ctrl+S can retry them.
+      saving = saving.then(async () => {
+        const patch = {};
+        if (title !== savedTitle) patch.title = title;
+        if (md !== savedBody) patch.body = md;
+        if (!Object.keys(patch).length) { if (editor.markdown() === savedBody && titleF.value === savedTitle) setStatus('Saved'); return; }
+        setStatus('Saving…');
+        try {
+          const n = await api.put('/api/notes/' + current.id, patch);
+          if (n) current = { ...current, ...n };
+          savedBody = md; savedTitle = title;
+          setStatus(editor.markdown() === md && titleF.value === title ? 'Saved' : 'Edited');
+        } catch { setStatus('Not saved', 'overdue'); }
+      });
       return saving;
     }
     const flush = () => { if (saveTimer) { clearTimeout(saveTimer); saveTimer = 0; return save(); } return saving; };
+    // The page shows what the server has. The note it was opened with can be stale (the list was read before the
+    // assistant or another device changed it), so the server copy replaces it while nothing here is unsaved;
+    // saving the stale copy would quietly undo that change, ticks included.
+    const clean = () => !saveTimer && [savedBody, loadedMd].includes(editor.markdown()) && titleF.value === savedTitle;
+    async function syncFromServer() {
+      const at = writes;
+      await saving;
+      const n = await api.get('/api/notes/' + current.id, { quiet: true }).catch(() => null);
+      if (!n || n.deleted || writes !== at || !clean()) return;
+      if ((n.body || '') === savedBody && (n.title || '') === savedTitle) return;
+      current = { ...current, ...n };
+      savedBody = n.body || ''; savedTitle = n.title || '';
+      titleF.value = savedTitle;
+      load(savedBody);
+      paintMeta();
+    }
 
     // ---- which course and which day; changes save at once ----
     const coursePick = kit.picker({ options: ctx.courseOptions(true), value: current.course_id || null, title: 'Course', onChange: (v) => move({ course_id: v }), width: 240 });
@@ -104,6 +133,7 @@ export default {
     };
     const onSel = () => { if (editor.el.contains(window.getSelection()?.anchorNode)) paintTools(); };
     document.addEventListener('selectionchange', onSel);
+    editor.el.addEventListener('editorstatechange', paintTools);
 
     // ---- attachments: uploaded to the Drive, then shown in the note where the caret is ----
     async function attach(paths) {
@@ -148,7 +178,7 @@ export default {
           current = { ...current, ...n };
           savedBody = n.body || ''; savedTitle = n.title || '';
           titleF.value = savedTitle;
-          editor.load(savedBody);
+          load(savedBody);
           setStatus('Restored');
           paintMeta();
         } },
@@ -185,22 +215,24 @@ export default {
           toolbar,
           editor.el)));
 
-    editor.load(savedBody);
+    load(savedBody);
     paintMeta();
-    api.get('/api/drive/info', { quiet: true }).then((d) => { info = d; if (!saveTimer) editor.load(savedBody); }).catch(() => {});
+    api.get('/api/drive/info', { quiet: true }).then((d) => { info = d; editor.refreshFiles(); }).catch(() => {});
+    syncFromServer();
     queueMicrotask(() => (savedBody ? null : savedTitle ? editor.focus() : titleF.focus()));
 
     const onKey = (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); flush(); save(); }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
     };
     document.addEventListener('keydown', onKey);
     const onHide = () => { if (document.visibilityState === 'hidden') flush(); };
     document.addEventListener('visibilitychange', onHide);
     return {
       escape() { back(); return true; },
-      update(w) { if (w === 'data') coursePick.setOptions(ctx.courseOptions(true)); },
+      update(w) { if (w === 'data') { coursePick.setOptions(ctx.courseOptions(true)); syncFromServer(); } },
       unmount() {
         flush();
+        editor.destroy();
         document.removeEventListener('selectionchange', onSel);
         document.removeEventListener('keydown', onKey);
         document.removeEventListener('visibilitychange', onHide);
