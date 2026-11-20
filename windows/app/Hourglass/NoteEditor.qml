@@ -296,6 +296,9 @@ Rectangle {
             placeholderText: "Title"
             color: Theme.fg
             placeholderTextColor: Theme.faint
+            selectionColor: Theme.alpha(Theme.accent, 0.45)
+            selectedTextColor: Theme.fg
+            cursorDelegate: Caret {}
             font.family: Theme.mono
             font.pixelSize: 28
             font.weight: Font.Bold

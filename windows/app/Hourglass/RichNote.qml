@@ -300,6 +300,7 @@ ScrollView {
         color: Theme.fg
         selectionColor: Theme.alpha(Theme.accent, 0.45)
         selectedTextColor: Theme.fg
+        cursorDelegate: Caret {}
         font.family: NF.FONTS[0]
         font.pixelSize: NF.DEFAULT_SIZE
         topPadding: 4

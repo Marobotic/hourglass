@@ -9,6 +9,7 @@ TextField {
     placeholderTextColor: Theme.faint
     selectionColor: Theme.alpha(Theme.accent, 0.45)
     selectedTextColor: Theme.fg
+    cursorDelegate: Caret {}
     font.family: Theme.mono
     font.pixelSize: 14
     leftPadding: 11

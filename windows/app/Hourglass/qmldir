@@ -8,6 +8,7 @@ Icon 1.0 Icon.qml
 Btn 1.0 Btn.qml
 Card 1.0 Card.qml
 Chip 1.0 Chip.qml
+Caret 1.0 Caret.qml
 Field 1.0 Field.qml
 Area 1.0 Area.qml
 Section 1.0 Section.qml

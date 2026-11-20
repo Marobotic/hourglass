@@ -764,6 +764,7 @@ Item {
                 placeholderTextColor: Theme.faint
                 color: Theme.fg
                 selectionColor: Theme.alpha(Theme.accent, 0.45); selectedTextColor: Theme.fg
+                cursorDelegate: Caret {}
                 font.family: Theme.mono; font.pixelSize: 14
                 background: Rectangle { color: "transparent"; Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 1; color: Theme.border } }
                 onTextChanged: palette.current = 0
@@ -1338,6 +1339,7 @@ Item {
                         placeholderTextColor: Theme.faint
                         selectionColor: Theme.alpha(Theme.accent, 0.45)
                         selectedTextColor: Theme.fg
+                        cursorDelegate: Caret {}
                         font.family: Theme.mono
                         font.pixelSize: 14
                         textFormat: TextEdit.PlainText
