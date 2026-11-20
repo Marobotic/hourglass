@@ -7,6 +7,8 @@ import { h } from './dom.js';
 export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
   const root = h('div', { class: 'note-body selectable', contenteditable: 'true', spellcheck: 'true', role: 'textbox', 'aria-multiline': 'true' });
   let loading = false;
+  let composing = false;
+  let editing = false;
 
   // ---- lines -> DOM ----
   function runEl(r) {
@@ -59,7 +61,7 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
     let cur = base();
     const walk = (node, st) => {
       if (node.nodeType === Node.TEXT_NODE) {
-        const text = node.nodeValue.replace(/​/g, '').replace(/\n/g, ' ');
+        const text = node.nodeValue.replace(/\u00a0/g, ' ').replace(/\n/g, ' ');
         if (text) cur.runs.push({ text, ...st });
         return;
       }
@@ -71,11 +73,6 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
         cur = { ...base(), checked: false };
         return;
       }
-      if (tag === 'DIV' || tag === 'P') {
-        if (cur.runs.length) { out.push(cur); cur = { ...base(), checked: false }; }
-        for (const c of node.childNodes) walk(c, st);
-        return;
-      }
       const s = { ...st };
       if (tag === 'B' || tag === 'STRONG') s.b = true;
       if (tag === 'I' || tag === 'EM') s.i = true;
@@ -84,18 +81,21 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
       if (tag === 'CODE') s.code = true;
       if (tag === 'A' && node.getAttribute('href')) s.href = node.getAttribute('href');
       if (tag === 'FONT' && node.getAttribute('face')) s.font = node.getAttribute('face').replace(/["']/g, '');
-      if (tag === 'SPAN' || tag === 'FONT') {
+      {
         if (node.dataset.font) s.font = node.dataset.font;
         if (node.dataset.size) s.size = Number(node.dataset.size);
         const st2 = node.style;
+        if (!node.dataset.font && st2?.fontFamily) s.font = st2.fontFamily.split(',')[0].trim().replace(/["']/g, '');
+        if (!node.dataset.size && /px$|pt$/.test(st2?.fontSize || '')) s.size = Math.round(parseFloat(st2.fontSize) * (st2.fontSize.endsWith('pt') ? 4 / 3 : 1));
         if (st2?.fontWeight === 'bold' || Number(st2?.fontWeight) >= 600) s.b = true;
         if (st2?.fontStyle === 'italic') s.i = true;
         if (st2?.textDecorationLine?.includes('underline')) s.u = true;
         if (st2?.textDecorationLine?.includes('line-through')) s.s = true;
       }
+      if ((tag === 'DIV' || tag === 'P') && node !== block && cur.runs.length) { out.push(cur); cur = { ...base(), checked: false }; }
       for (const c of node.childNodes) walk(c, s);
     };
-    for (const c of block.childNodes) walk(c, {});
+    walk(block, {});
     out.push(cur);
     return out.map((l) => {
       for (const r of l.runs) {
@@ -135,13 +135,14 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
       if (k === 'ol') { counters.length = i + 1; counters[i] = (counters[i] || 0) + 1; el.dataset.n = String(counters[i]); }
       else if (k === 'p' && !el.textContent.trim()) counters.length = 0;
       else if (k !== 'ul' && k !== 'todo') counters.length = 0;
-      el.classList.toggle('empty', !el.classList.contains('media') && !el.textContent.length);
     }
-    root.classList.toggle('blank', root.children.length <= 1 && !root.textContent.length);
+    root.classList.toggle('blank', root.children.length === 1 && !root.firstElementChild.classList.contains('media') && !root.textContent.length);
   }
 
   // Anything the browser made that isn't a line becomes one.
   function normalize() {
+    const keep = bookmark();
+    const before = root.innerHTML;
     for (const node of [...root.childNodes]) {
       if (node.nodeType === Node.ELEMENT_NODE && node.classList.contains('ln')) continue;
       if (node.nodeType === Node.ELEMENT_NODE && (node.tagName === 'DIV' || node.tagName === 'P')) {
@@ -157,6 +158,10 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
     // execCommand('fontSize') writes <font size="7">: make it our own span with the chosen px size.
     for (const f of root.querySelectorAll('font[size="7"]')) {
       const sp = h('span', { 'data-size': String(pendingSize), style: { fontSize: `${pendingSize}px` } });
+      if (f.hasAttribute('face')) {
+        const face = f.getAttribute('face').replace(/["']/g, '');
+        sp.dataset.font = face; sp.style.fontFamily = `"${face}"`;
+      }
       sp.append(...f.childNodes);
       f.replaceWith(sp);
     }
@@ -166,7 +171,9 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
       sp.append(...f.childNodes);
       f.replaceWith(sp);
     }
-    if (!root.children.length) root.append(lineEl({ kind: 'p', runs: [] }));
+    if (!root.children.length || root.lastElementChild.classList.contains('media')) root.append(lineEl({ kind: 'p', runs: [] }));
+    // Resetting even an unchanged selection discards Chromium's pending typing format.
+    if (root.innerHTML !== before) restoreBookmark(keep);
   }
 
   // ---- selection helpers ----
@@ -176,10 +183,14 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
     const s = sel();
     if (!s.rangeCount || !root.contains(s.anchorNode)) return [];
     const r = s.getRangeAt(0);
-    const a = lineOf(r.startContainer), b = lineOf(r.endContainer);
+    const a = lineAt(r.startContainer, r.startOffset), b = lineAt(r.endContainer, r.endOffset);
     if (!a) return [];
     const out = [];
-    for (let el = a; el; el = el.nextElementSibling) { out.push(el); if (el === b || !b) break; }
+    for (let el = a; el; el = el.nextElementSibling) {
+      // A selection ending at the next line's start does not include that line.
+      if (el === b && el !== a && r.endOffset === 0 && (r.endContainer === b || !textBefore(b, r.endContainer, r.endOffset))) break;
+      out.push(el); if (el === b || !b) break;
+    }
     return out.filter((el) => !el.classList.contains('media'));
   }
   function caretAtStart(line) {
@@ -199,14 +210,102 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
     s.addRange(r);
   }
 
+  function lineAt(node, offset) {
+    return node === root ? root.children[Math.min(offset, root.children.length - 1)] : lineOf(node);
+  }
+  function textBefore(line, node, offset) {
+    const r = document.createRange(); r.setStart(line, 0); r.setEnd(node, offset);
+    return r.toString().length;
+  }
+  // Character positions survive replacing a font wrapper, and preserve backward selections.
+  function bookmark() {
+    const s = sel();
+    if (!s.rangeCount || !root.contains(s.anchorNode) || !root.contains(s.focusNode)) return null;
+    const point = (node, offset) => {
+      if (node === root) return { boundary: offset };
+      const line = lineOf(node);
+      return { line: [...root.children].indexOf(line), offset: textBefore(line, node, offset) };
+    };
+    return { anchor: point(s.anchorNode, s.anchorOffset), focus: point(s.focusNode, s.focusOffset) };
+  }
+  function restoreBookmark(mark) {
+    if (!mark) return;
+    const point = (p) => {
+      if (p.boundary !== undefined) return [root, Math.min(p.boundary, root.childNodes.length)];
+      const line = root.children[Math.min(p.line, root.children.length - 1)];
+      if (!line) return [root, 0];
+      let left = p.offset;
+      const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) { if (left <= node.length) return [node, left]; left -= node.length; }
+      return [line, left ? line.childNodes.length : 0];
+    };
+    const a = point(mark.anchor), b = point(mark.focus);
+    sel().setBaseAndExtent(...a, ...b);
+  }
+
+  // Native undo cannot see Range edits, dataset changes, or attachment insertion. Keep one
+  // history for native input AND these transactions, including the selection on either side.
+  const undoStack = [], redoStack = [];
+  let inputBefore = null, compositionBefore = null, lastEdit = 0;
+  const snapshot = () => ({ html: root.innerHTML, selection: bookmark() });
+  function record(before, type = '') {
+    const after = snapshot();
+    if (!before || before.html === after.html) return;
+    const last = undoStack.at(-1), now = Date.now();
+    if (type && ['insertText', 'deleteContentBackward', 'deleteContentForward'].includes(type) && last?.type === type && now - lastEdit < 750 && last.after.html === before.html && JSON.stringify(last.after.selection) === JSON.stringify(before.selection)) last.after = after;
+    else { undoStack.push({ before, after, type }); if (undoStack.length > 200) undoStack.shift(); }
+    lastEdit = now;
+    redoStack.length = 0;
+  }
+  function transaction(fn) {
+    if (composing) return;
+    const before = snapshot();
+    editing = true;
+    try { fn(); } finally { editing = false; }
+    changed(); record(before);
+  }
+  function history(redo = false) {
+    const from = redo ? redoStack : undoStack, to = redo ? undoStack : redoStack;
+    const entry = from.pop();
+    if (!entry) return;
+    to.push(entry);
+    const state = redo ? entry.after : entry.before;
+    root.innerHTML = state.html;
+    root.focus({ preventScroll: true });
+    restoreBookmark(state.selection);
+    savedRange = null;
+    typingFormat = typingAt = null;
+    lastEdit = 0;
+    changed();
+    followCaret();
+  }
+
+  function followCaret() {
+    requestAnimationFrame(() => {
+      if (composing || document.activeElement !== root || !sel().rangeCount || !root.contains(sel().focusNode)) return;
+      const range = sel().getRangeAt(0).cloneRange(); range.collapse(false);
+      let box = range.getClientRects()[0];
+      if (!box?.height) box = lineAt(sel().focusNode, sel().focusOffset)?.getBoundingClientRect();
+      const scroller = root.closest('.page');
+      if (!box || !scroller) return;
+      const viewport = scroller.getBoundingClientRect();
+      const toolbar = scroller.querySelector('.note-tools')?.getBoundingClientRect();
+      const top = Math.max(viewport.top, toolbar?.bottom || viewport.top) + 8;
+      const bottom = viewport.bottom - 24;
+      if (box.bottom > bottom) scroller.scrollTo({ top: scroller.scrollTop + box.bottom - bottom, behavior: 'instant' });
+      else if (box.top < top) scroller.scrollTo({ top: scroller.scrollTop - (top - box.top), behavior: 'instant' });
+    });
+  }
+
   // ---- edits ----
-  let changeTimer = 0;
   function changed() {
-    if (loading) return;
+    if (loading || composing || editing) return;
     normalize();
     paintNumbers();
-    clearTimeout(changeTimer);
     onChange?.();
+    root.dispatchEvent(new Event('editorstatechange'));
+    followCaret();
   }
 
   function setList(kind) {
@@ -244,25 +343,30 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
   }
   function toggle(key) {
     root.focus();
+    restoreRange();
     document.execCommand({ b: 'bold', i: 'italic', u: 'underline', s: 'strikeThrough' }[key]);
     changed();
   }
   let pendingSize = NF.DEFAULT_SIZE;
+  let typingFormat = null, typingAt = null;
   function format({ font, size }) {
     root.focus();
     restoreRange();
     if (font) document.execCommand('fontName', false, font);
     if (size) { pendingSize = size; document.execCommand('fontSize', false, '7'); }
+    if (sel().isCollapsed) { typingFormat = { ...typingFormat, ...(font ? { font } : {}), ...(size ? { size } : {}) }; typingAt = JSON.stringify(bookmark()); }
     changed();
   }
   // The toolbar's pickers take focus; the selection they act on is kept here.
   let savedRange = null;
-  document.addEventListener('selectionchange', () => {
+  const selectionChanged = () => {
     const s = sel();
     if (s.rangeCount && root.contains(s.anchorNode)) savedRange = s.getRangeAt(0).cloneRange();
-  });
+  };
+  document.addEventListener('selectionchange', selectionChanged);
   function restoreRange() {
-    if (!savedRange) return;
+    if (!savedRange || !root.contains(savedRange.startContainer) || !root.contains(savedRange.endContainer)) return;
+    if (root.contains(sel().anchorNode) && document.activeElement === root) return;
     const s = sel();
     s.removeAllRanges();
     s.addRange(savedRange);
@@ -278,6 +382,9 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
     st.u = document.queryCommandState('underline');
     st.s = document.queryCommandState('strikeThrough');
     let n = s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentNode;
+    const computed = getComputedStyle(n);
+    st.font = computed.fontFamily.split(',')[0].trim().replace(/["']/g, '');
+    st.size = Math.round(parseFloat(computed.fontSize));
     let gotFont = false, gotSize = false;
     while (n && n !== root) {
       if (!gotFont && n.dataset?.font) { st.font = n.dataset.font; gotFont = true; }
@@ -285,6 +392,7 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
       if (n.parentNode === root) { st.kind = n.dataset.k || 'p'; st.h = Number(n.dataset.h || 0); }
       n = n.parentNode;
     }
+    if (typingFormat && JSON.stringify(bookmark()) === typingAt) Object.assign(st, typingFormat);
     return st;
   }
 
@@ -292,8 +400,13 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
   function onEnter() {
     const s = sel();
     if (!s.rangeCount) return;
-    const line = lineOf(s.anchorNode);
-    if (!line || line.classList.contains('media')) return;
+    if (!s.isCollapsed) { document.execCommand('delete'); normalize(); }
+    let line = lineAt(s.anchorNode, s.anchorOffset);
+    if (!line) return;
+    if (line.classList.contains('media')) {
+      const next = lineEl({ kind: 'p', runs: [] }); line.after(next); placeCaret(next); return;
+    }
+    if (s.anchorNode === root) placeCaret(line);
     const k = line.dataset.k || 'p';
     if (k !== 'p' && !line.textContent.trim()) {
       line.dataset.k = 'p';
@@ -310,6 +423,7 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
     const frag = tail.extractContents();
     const next = h('div', { class: 'ln', 'data-k': k });
     if (line.dataset.i) next.dataset.i = line.dataset.i;
+    if (line.dataset.h && frag.textContent) next.dataset.h = line.dataset.h;
     next.append(frag);
     // Stray empty wrappers from the split hold no text.
     for (const el of [...next.querySelectorAll('b,i,u,s,span,code,a')]) if (!el.textContent) el.remove();
@@ -318,56 +432,131 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
     line.after(next);
     placeCaret(next);
     changed();
-    next.scrollIntoView({ block: 'nearest' });
   }
 
   root.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); onEnter(); return; }
-    if (e.key === 'Tab') { if (indent(e.shiftKey ? -1 : 1)) e.preventDefault(); else if (!e.shiftKey) { e.preventDefault(); document.execCommand('insertText', false, '    '); } return; }
+    if (e.isComposing || composing || e.keyCode === 229) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && ['z', 'y'].includes(e.key.toLowerCase())) { e.preventDefault(); history(e.key.toLowerCase() === 'y' || e.shiftKey); return; }
+    if (e.key === 'Enter') { e.preventDefault(); transaction(onEnter); return; }
+    if (e.key === 'Tab') {
+      if (touched().some(l => l.dataset.k !== 'p') || !e.shiftKey) {
+        e.preventDefault(); transaction(() => { if (!indent(e.shiftKey ? -1 : 1)) document.execCommand('insertText', false, '    '); });
+      }
+      return;
+    }
     if (e.key === 'Backspace') {
       const s = sel();
       const line = s.rangeCount ? lineOf(s.anchorNode) : null;
       // Backspace at the start of a list line takes the marker off first; then it joins as usual.
       if (line && line.dataset.k !== 'p' && !line.classList.contains('media') && caretAtStart(line)) {
         e.preventDefault();
-        if (Number(line.dataset.i || 0) > 0) { line.dataset.i = String(Number(line.dataset.i) - 1); if (line.dataset.i === '0') delete line.dataset.i; }
-        else { line.dataset.k = 'p'; delete line.dataset.c; }
-        changed();
+        transaction(() => {
+          if (Number(line.dataset.i || 0) > 0) { line.dataset.i = String(Number(line.dataset.i) - 1); if (line.dataset.i === '0') delete line.dataset.i; }
+          else { line.dataset.k = 'p'; delete line.dataset.c; }
+        });
         return;
       }
       // Backspace right after a picture or file removes it.
       const prev = line?.previousElementSibling;
-      if (line && prev?.classList.contains('media') && caretAtStart(line)) { e.preventDefault(); prev.remove(); changed(); }
+      if (line && prev?.classList.contains('media') && caretAtStart(line)) { e.preventDefault(); transaction(() => prev.remove()); }
       return;
     }
-    const mod = e.ctrlKey || e.metaKey;
-    if (mod && !e.shiftKey && ['b', 'i', 'u'].includes(e.key.toLowerCase())) { e.preventDefault(); toggle(e.key.toLowerCase()); }
+    if (mod && !e.shiftKey && ['b', 'i', 'u'].includes(e.key.toLowerCase())) { e.preventDefault(); transaction(() => toggle(e.key.toLowerCase())); }
   });
-  root.addEventListener('input', changed);
-  // Pasted text comes in as plain lines of Markdown, never as someone else's HTML.
+  root.addEventListener('beforeinput', (e) => {
+    if (editing || composing) return;
+    if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') { e.preventDefault(); history(e.inputType === 'historyRedo'); return; }
+    if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') { e.preventDefault(); transaction(onEnter); return; }
+    inputBefore = snapshot();
+  });
+  root.addEventListener('input', (e) => {
+    if (editing || composing) return;
+    changed(); record(inputBefore, e.inputType); inputBefore = null;
+  });
+  root.addEventListener('compositionstart', () => { compositionBefore = snapshot(); composing = true; });
+  root.addEventListener('compositionend', () => { composing = false; changed(); record(compositionBefore); compositionBefore = inputBefore = null; });
+  // Read supported rich formatting, then create our own nodes. Never insert clipboard HTML.
+  const safeUrl = (url) => /^(https?:|mailto:|hgfile:)/i.test(url || '');
+  function pastedLines(html, text) {
+    if (!html) return text.replace(/\r\n?/g, '\n').split('\n').map(t => ({ kind: 'p', runs: t ? [{ text: t }] : [] }));
+    html = /<!--StartFragment-->([\s\S]*?)<!--EndFragment-->/i.exec(html)?.[1] || html;
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    doc.querySelectorAll('script,style,iframe,object,embed,meta,link').forEach(n => n.remove());
+    for (const a of doc.querySelectorAll('a')) if (!safeUrl(a.getAttribute('href'))) a.removeAttribute('href');
+    const lines = [];
+    const visit = (parent, kind = 'p', indent = 0) => {
+      let inline = document.createElement('div');
+      const flush = () => { if (inline.textContent.trim() || inline.children.length) lines.push(...readBlock(inline)); inline = document.createElement('div'); };
+      for (const node of parent.childNodes) {
+        if (node.nodeType !== Node.ELEMENT_NODE) { inline.append(node.cloneNode(true)); continue; }
+        const tag = node.tagName;
+        if (tag === 'UL' || tag === 'OL') { flush(); visit(node, tag === 'UL' ? 'ul' : 'ol', kind === 'p' ? indent : indent + 1); continue; }
+        if (/^(DIV|P|LI|H[1-6]|BLOCKQUOTE|PRE)$/.test(tag)) {
+          flush();
+          if (node.classList.contains('media') && ['image', 'file'].includes(node.dataset.k)) {
+            const url = node.dataset.id ? `hgfile:${node.dataset.id}` : node.dataset.url;
+            if (safeUrl(url)) lines.push({ kind: node.dataset.k, runs: [], file: { id: node.dataset.id, url: node.dataset.url, name: node.dataset.name || '' } });
+            continue;
+          }
+          const block = node.cloneNode(true);
+          const nested = [...block.querySelectorAll('ul,ol')]; nested.forEach(n => n.remove());
+          block.dataset.k = ['p','ul','ol','todo'].includes(node.dataset.k) ? node.dataset.k : kind;
+          block.dataset.i = String(Math.max(0, Math.min(6, Number(node.dataset.i) || indent)));
+          if (/^H[1-6]$/.test(tag)) block.dataset.h = String(Math.min(3, Number(tag[1])));
+          if (block.dataset.h) { block.style.removeProperty('font-size'); block.style.removeProperty('font-weight'); }
+          if (block.dataset.k === 'todo' && block.dataset.c === '1') { block.style.removeProperty('text-decoration'); block.style.removeProperty('text-decoration-line'); }
+          lines.push(...readBlock(block));
+          for (const list of node.children) if (list.tagName === 'UL' || list.tagName === 'OL') visit(list, list.tagName === 'UL' ? 'ul' : 'ol', indent + 1);
+        } else inline.append(node.cloneNode(true));
+      }
+      flush();
+    };
+    visit(doc.body);
+    return lines.length ? lines : [{ kind: 'p', runs: [] }];
+  }
+
+  function insertLines(lines, plain = false) {
+    const s = sel();
+    if (!s.rangeCount || !root.contains(s.anchorNode)) return;
+    if (!s.isCollapsed) { document.execCommand('delete'); normalize(); }
+    let line = lineAt(s.anchorNode, s.anchorOffset);
+    if (!line || line.classList.contains('media')) {
+      const p = lineEl({ kind: 'p', runs: [] });
+      if (line) line.after(p); else root.append(p);
+      line = p; placeCaret(line);
+    }
+    if (s.anchorNode === root) placeCaret(line);
+    const r = s.getRangeAt(0);
+    const tail = document.createRange(); tail.setStart(r.startContainer, r.startOffset); tail.setEnd(line, line.childNodes.length);
+    const rest = tail.extractContents();
+    const empty = !line.textContent;
+    if (empty) line.replaceChildren();
+    const first = lines[0];
+    if (first.kind === 'image' || first.kind === 'file') {
+      const media = lineEl(first); line.after(media); line = media;
+    } else {
+      if (empty && !(plain && line.dataset.k !== 'p')) {
+        const template = lineEl(first);
+        for (const attr of ['k','i','h','c']) { delete line.dataset[attr]; if (template.dataset[attr]) line.dataset[attr] = template.dataset[attr]; }
+      }
+      for (const run of first.runs) line.append(runEl(run));
+    }
+    for (const l of lines.slice(1)) { const el = lineEl(l); line.after(el); line = el; }
+    if (line.classList.contains('media')) { const p = lineEl({ kind: 'p', runs: [] }); line.after(p); line = p; }
+    if (line.querySelector(':scope > br:only-child')) line.replaceChildren();
+    const caret = document.createRange(); caret.selectNodeContents(line); caret.collapse(false);
+    line.append(rest);
+    if (!line.childNodes.length) line.append(h('br'));
+    s.removeAllRanges(); s.addRange(caret);
+  }
+
   root.addEventListener('paste', (e) => {
     const text = e.clipboardData?.getData('text/plain');
     if (text == null || e.clipboardData.files?.length) return;
     e.preventDefault();
-    const parts = text.replace(/\r/g, '').split('\n');
-    if (parts.length === 1) { document.execCommand('insertText', false, text); return; }
-    const s = sel();
-    if (!s.rangeCount) return;
-    s.getRangeAt(0).deleteContents();
-    const line = lineOf(s.anchorNode);
-    document.execCommand('insertText', false, parts[0]);
-    // The rest of the current line goes after the pasted lines.
-    const r = sel().getRangeAt(0);
-    const tail = document.createRange();
-    tail.setStart(r.endContainer, r.endOffset);
-    tail.setEnd(line, line.childNodes.length);
-    const rest = tail.extractContents();
-    let at = line;
-    const added = NF.parse(parts.slice(1).join('\n')).map(lineEl);
-    for (const el of added) { at.after(el); at = el; }
-    if (rest.textContent) { if (at.querySelector(':scope > br:only-child')) at.replaceChildren(); at.append(rest); }
-    placeCaret(at, true);
-    changed();
+    const html = e.clipboardData.getData('text/html');
+    transaction(() => insertLines(pastedLines(html, text), !html));
   });
   // A click on a to-do's box ticks it (and saves at once).
   root.addEventListener('mousedown', (e) => {
@@ -377,8 +566,7 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
     const left = box.left + Number(line.dataset.i || 0) * 24;
     if (e.clientX >= left && e.clientX <= left + 26) {
       e.preventDefault();
-      if (line.dataset.c === '1') delete line.dataset.c; else line.dataset.c = '1';
-      changed();
+      transaction(() => { if (line.dataset.c === '1') delete line.dataset.c; else line.dataset.c = '1'; });
       onToggleTodo?.();
     }
   });
@@ -395,20 +583,31 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
       normalize();
       paintNumbers();
       loading = false;
+      undoStack.length = redoStack.length = 0;
+      savedRange = inputBefore = null;
+      typingFormat = typingAt = null;
     },
     markdown() { return NF.serialize(readLines()); },
-    focus(atEnd = true) { root.focus(); const last = root.lastElementChild; if (last) placeCaret(last, atEnd); },
+    focus(atEnd = true) { root.focus(); const line = atEnd ? root.lastElementChild : root.firstElementChild; if (line) placeCaret(line, atEnd); },
     // A picture or file goes on its own line after the caret's line.
     insertFile(f) {
+      transaction(() => {
       const img = /^image\//.test(f.mime || '');
       const el = lineEl({ kind: img ? 'image' : 'file', indent: 0, runs: [], file: { id: f.id, name: f.name } });
       const s = sel();
       const line = s.rangeCount && root.contains(s.anchorNode) ? lineOf(s.anchorNode) : root.lastElementChild;
       if (line) line.after(el); else root.append(el);
       if (!el.nextElementSibling) el.after(lineEl({ kind: 'p', runs: [] }));
-      changed();
+      });
     },
-    setList, setHeading, toggle, format, here, indent,
+    refreshFiles() { for (const el of root.querySelectorAll('.media[data-k="image"][data-id] img')) el.src = fileUrl(el.parentElement.dataset.id); },
+    destroy() { document.removeEventListener('selectionchange', selectionChanged); },
+    setList: kind => transaction(() => setList(kind)),
+    setHeading: level => transaction(() => setHeading(level)),
+    toggle: key => transaction(() => toggle(key)),
+    format: change => transaction(() => format(change)),
+    indent: by => transaction(() => indent(by)),
+    here,
   };
 }
 

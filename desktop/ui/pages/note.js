@@ -32,15 +32,24 @@ export default {
     function edited() { setStatus('Edited'); clearTimeout(saveTimer); saveTimer = setTimeout(save, 600); }
     function save() {
       clearTimeout(saveTimer);
+      saveTimer = 0;
       const md = editor.markdown();
-      const patch = {};
-      if (titleF.value !== savedTitle) patch.title = titleF.value;
-      if (md !== savedBody) patch.body = md;
-      if (!Object.keys(patch).length) { if (status.textContent === 'Edited') setStatus('Saved'); return saving; }
-      savedBody = md;
-      savedTitle = titleF.value;
-      setStatus('Saving…');
-      saving = api.put('/api/notes/' + current.id, patch).then((n) => { if (n) current = { ...current, ...n }; setStatus('Saved'); }).catch(() => setStatus('Not saved', 'overdue'));
+      const title = titleF.value;
+      // Compare with the last acknowledged save when this request reaches the queue.
+      // Failed writes must stay dirty, so Ctrl+S can retry them.
+      saving = saving.then(async () => {
+        const patch = {};
+        if (title !== savedTitle) patch.title = title;
+        if (md !== savedBody) patch.body = md;
+        if (!Object.keys(patch).length) { if (editor.markdown() === savedBody && titleF.value === savedTitle) setStatus('Saved'); return; }
+        setStatus('Saving…');
+        try {
+          const n = await api.put('/api/notes/' + current.id, patch);
+          if (n) current = { ...current, ...n };
+          savedBody = md; savedTitle = title;
+          setStatus(editor.markdown() === md && titleF.value === title ? 'Saved' : 'Edited');
+        } catch { setStatus('Not saved', 'overdue'); }
+      });
       return saving;
     }
     const flush = () => { if (saveTimer) { clearTimeout(saveTimer); saveTimer = 0; return save(); } return saving; };
@@ -104,6 +113,7 @@ export default {
     };
     const onSel = () => { if (editor.el.contains(window.getSelection()?.anchorNode)) paintTools(); };
     document.addEventListener('selectionchange', onSel);
+    editor.el.addEventListener('editorstatechange', paintTools);
 
     // ---- attachments: uploaded to the Drive, then shown in the note where the caret is ----
     async function attach(paths) {
@@ -187,11 +197,11 @@ export default {
 
     editor.load(savedBody);
     paintMeta();
-    api.get('/api/drive/info', { quiet: true }).then((d) => { info = d; if (!saveTimer) editor.load(savedBody); }).catch(() => {});
+    api.get('/api/drive/info', { quiet: true }).then((d) => { info = d; editor.refreshFiles(); }).catch(() => {});
     queueMicrotask(() => (savedBody ? null : savedTitle ? editor.focus() : titleF.focus()));
 
     const onKey = (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); flush(); save(); }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
     };
     document.addEventListener('keydown', onKey);
     const onHide = () => { if (document.visibilityState === 'hidden') flush(); };
@@ -201,6 +211,7 @@ export default {
       update(w) { if (w === 'data') coursePick.setOptions(ctx.courseOptions(true)); },
       unmount() {
         flush();
+        editor.destroy();
         document.removeEventListener('selectionchange', onSel);
         document.removeEventListener('keydown', onKey);
         document.removeEventListener('visibilitychange', onHide);
