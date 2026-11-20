@@ -78,32 +78,69 @@ function decodePng(buf) {
   return { w, h: ht, px: rgba };
 }
 async function shot(clip) {
-  const r = await send('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale: 1 } });
+  const r = await send('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale: 1 }, captureBeyondViewport: false });
   return decodePng(Buffer.from(r.data, 'base64'));
 }
-const rgb = css => css.match(/[\d.]+/g).slice(0, 3).map(Number);
-// A to-do's box at line i, sampled inside its border: how much of it is tick colour and how much box colour.
+const rgb = css => css.match(/[\d.]+/g).slice(0, 3).map(v => css.startsWith('color(') ? Math.round(v * 255) : Number(v)); // rgb() or color(srgb 0..1)
+const near = (p, c, tol) => Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]) < tol;
+// A to-do's box at line i on screen: its geometry, the share of its centre in each colour, and its border colour
+// (the median along the middle of its left edge). Reference colours come from the theme and the empty line end.
 async function boxPixels(i) {
-  const b = await js(`(() => { const l=ed.el.children[${i}], r=l.getBoundingClientRect(), s=getComputedStyle(l,'::before'), a=getComputedStyle(l,'::after');
-    return { x:r.left+parseFloat(s.left), y:r.top+parseFloat(s.top), width:parseFloat(s.width), height:parseFloat(s.height),
-      fill: getComputedStyle(l.closest('.note-body')).getPropertyValue('--teal'), tick: a.content === 'none' ? null : a.backgroundColor }; })()`);
+  const b = await js(`(() => { const l=ed.el.children[${i}], r=l.getBoundingClientRect(), s=getComputedStyle(l,'::before');
+    // Resolved once: a probe element changes layout, and Chromium then replays the real cursor as a mousemove.
+    const col = v => (window.themeColours ??= {})[v] ??= (() => { const d=document.createElement('i'); d.style.color=v; ed.el.append(d); const c=getComputedStyle(d).color; d.remove(); return c; })();
+    return { x:r.left+parseFloat(s.left), y:r.top+parseFloat(s.top), width:parseFloat(s.width), height:parseFloat(s.height), radius:s.borderTopLeftRadius,
+      edgeCss:s.boxShadow, top:parseFloat(s.top), lineHeight:parseFloat(getComputedStyle(l).lineHeight), cursor:getComputedStyle(l).cursor,
+      left:parseFloat(s.left), ind:Number(l.dataset.i||0), end:[r.right-3, r.top+parseFloat(s.top)+8],
+      orange:col('var(--orange)'), muted:col('var(--muted)'), teal:col('var(--teal)') }; })()`);
   const img = await shot({ x: b.x, y: b.y, width: b.width, height: b.height });
-  const k = img.w / b.width, inset = Math.ceil(2.5 * k);
-  const fill = rgb(await js(`(() => { const d=document.createElement('i'); d.style.color=${JSON.stringify(b.fill.trim())}; document.body.append(d); const c=getComputedStyle(d).color; d.remove(); return c; })()`));
-  const tick = b.tick ? rgb(b.tick) : null;
-  let total = 0, tickN = 0, fillN = 0;
+  const ref = await shot({ x: b.end[0], y: b.end[1], width: 1, height: 1 });
+  const k = img.w / b.width, at = (x, y) => [...img.px.subarray((y * img.w + x) * 4, (y * img.w + x) * 4 + 3)];
+  const bg = [...ref.px.subarray(0, 3)], orange = rgb(b.orange), muted = rgb(b.muted), teal = rgb(b.teal);
+  const hoverFill = bg.map((v, j) => v + (orange[j] - v) * 0.12);
+  const share = { orange: 0, white: 0, bg: 0, hoverFill: 0, teal: 0 }, inset = Math.ceil(3 * k);
+  let total = 0;
   for (let y = inset; y < img.h - inset; y++) for (let x = inset; x < img.w - inset; x++) {
-    const o = (y * img.w + x) * 4, d = c => Math.hypot(img.px[o] - c[0], img.px[o + 1] - c[1], img.px[o + 2] - c[2]);
-    total++;
-    if (d(fill) < 40) fillN++;
-    else if (tick && d(tick) < 60) tickN++;
+    const p = at(x, y); total++;
+    if (near(p, orange, 30)) share.orange++;
+    else if (near(p, [255, 255, 255], 40)) share.white++;
+    else if (near(p, hoverFill, 8)) share.hoverFill++;
+    else if (near(p, bg, 6)) share.bg++;
+    if (near(p, teal, 30)) share.teal++;
   }
-  return { tick: tickN / total, fill: fillN / total, hasTick: !!tick };
+  for (const c in share) share[c] /= total;
+  // Any look: the box's own fill is the most common colour in its centre; the tick is what clearly differs from it.
+  const counts = new Map(), centre = [];
+  for (let y = inset; y < img.h - inset; y++) for (let x = inset; x < img.w - inset; x++) { const p = at(x, y); centre.push(p); const q = p.map(v => v >> 4).join(); counts.set(q, (counts.get(q) || 0) + 1); }
+  const mode = [...counts].sort((p, q) => q[1] - p[1])[0][0].split(',').map(v => v * 16 + 8);
+  const contrast = centre.filter(p => !near(p, mode, 80)).length / centre.length;
+  const edge = []; for (let y = Math.round(5 * k); y < Math.round(11 * k); y++) edge.push(at(Math.floor(0.75 * k), y));
+  edge.sort((p, q) => p[0] + p[1] + p[2] - q[0] - q[1] - q[2]);
+  return { ...b, share, contrast, edge: edge[edge.length >> 1], bg, colours: { orange, muted, hoverFill } };
 }
+// Hover: the editor's hit test (box plus 4px) is checked with mousemoves read back at once; the hovered look is then
+// pinned by the data-hot hook itself, because Chromium replays the laptop's real cursor as a mousemove after any
+// restyle, which would clear a hover made by a CDP mouse move.
+const hover = async i => {
+  const hit = await js(`(() => { const l=ed.el.children[${i}], r=l.getBoundingClientRect(), s=getComputedStyle(l,'::before');
+    const at = (dx, dy) => { l.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: r.left+parseFloat(s.left)+dx, clientY: r.top+parseFloat(s.top)+dy })); return l.hasAttribute('data-hot'); };
+    const res = [at(19, 8), at(-2.5, -2.5), at(8, 8), at(21.5, 8), at(8, 21.5)]; // constructed events round clientX/Y to whole px
+    ed.el.dispatchEvent(new MouseEvent('mouseleave'));
+    l.dataset.hot = '';
+    return res; })()`);
+  assert.deepEqual(hit, [true, true, true, false, false], 'the box answers the pointer over itself plus 4px, not beyond');
+  await js(`Promise.all(ed.el.getAnimations({ subtree: true }).map(a => a.finished.catch(() => {})))`);
+};
+const unhover = async () => {
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 });
+  await js(`(() => { ed.el.dispatchEvent(new MouseEvent('mouseleave')); ed.el.querySelectorAll('[data-hot]').forEach(l => delete l.dataset.hot); })()`);
+};
 // The one rule for to-dos: the box, the tick, the strike-through, the dimming and the saved Markdown agree, and
 // what is on screen is exactly what reloading the saved Markdown draws.
 async function agree(label = '') {
+  await unhover();
   const bad = await js(`(async () => {
+    while (ed.el.querySelector('.ticking')) await new Promise(r => setTimeout(r, 50));
     await Promise.all(ed.el.getAnimations({ subtree: true }).map(a => a.finished.catch(() => {})));
     const md = ed.markdown().split('\\n').filter(l => /^\\s*- \\[[ x]\\] /.test(l)).map(l => /\\[x\\]/.test(l));
     const lines = [...ed.el.children].filter(l => l.dataset.k === 'todo');
@@ -151,6 +188,7 @@ try {
   await js(`(async () => {
     if (!window.__TAURI__) throw new Error('Tauri required');
     const { createEditor } = await import(${JSON.stringify(moduleUrl(resolve(root, 'desktop/ui/editor.js')))});
+    document.querySelectorAll('link[href*="notes.css"]').forEach(l => l.disabled = true); // only this tree's stylesheet
     const style = document.createElement('style'); style.textContent=${JSON.stringify(readFileSync(resolve(root,'desktop/ui/css/notes.css'),'utf8'))}; document.head.append(style);
     window.changes=0; window.createEditor=createEditor;
     window.ed=createEditor({onChange:()=>changes++,onOpenFile:id=>window.lastOpened=id,fileUrl:id=>'http://127.0.0.1:1/'+id});
@@ -197,16 +235,61 @@ try {
     await js(`(() => { const r=ed.el.firstChild.getBoundingClientRect();ed.el.firstChild.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,clientX:r.left+5,clientY:r.top+10})); })()`);
     assert.equal(await md(),'- [x] task'); await key('z',2); assert.equal(await md(),'- [ ] task');
   });
-  await test('a checked box shows a tick inside it (pixels); an unchecked box is empty', async () => {
+  await test('a done box shows a visible tick; an open box is empty (any look)', async () => {
     await fixture('- [x] done\n- [ ] open\n  - [x] nested\n- [x] <span style="font-size: 24px">big</span>');
+    await unhover();
     for (const i of [0, 2, 3]) {
       const p = await boxPixels(i);
-      assert.ok(p.hasTick && p.tick >= 0.12, `line ${i}: tick covers ${(p.tick * 100).toFixed(1)}% of the box`);
-      assert.ok(p.fill >= 0.3, `line ${i}: box colour covers ${(p.fill * 100).toFixed(1)}%`);
+      assert.ok(p.contrast >= 0.10, `line ${i}: only ${(p.contrast * 100).toFixed(1)}% of the box contrasts with its fill: no visible tick`);
+      assert.ok(p.contrast <= 0.7, `line ${i}: no box fill around the tick`);
     }
     const open = await boxPixels(1);
-    assert.ok(open.fill < 0.02 && !open.hasTick, `unchecked box: ${JSON.stringify(open)}`);
+    assert.ok(open.share.bg >= 0.98, `open box centre is not empty: ${JSON.stringify(open.share)}`);
+  });
+  // Pins the current look in notes.css (the to-do look block). Change LOOK together with that block, only with Maro's OK.
+  const LOOK = { size: 16, radius: '3px', edge: /1.5px inset|inset.*1.5px/, top: (25.5 - 16) / 2, left: 1, fill: 'orange', tick: [255, 255, 255], openEdge: 'muted', hoverFill: 0.12 };
+  await test('the to-do look matches LOOK: orange box with a white tick, muted and empty when open', async () => {
+    await fixture('- [x] done\n- [ ] open\n  - [x] nested\n- [x] <span style="font-size: 24px">big</span>');
+    await unhover();
+    for (const i of [0, 1, 2, 3]) {
+      const p = await boxPixels(i);
+      assert.equal(p.width, LOOK.size); assert.equal(p.height, LOOK.size); assert.equal(p.radius, LOOK.radius); assert.match(p.edgeCss, LOOK.edge);
+      assert.ok(Math.abs(p.top - LOOK.top) < 0.01, `line ${i}: box top ${p.top}`);
+      assert.equal(p.left, p.ind * 24 + LOOK.left, `line ${i}: box at the item's indent`);
+      assert.equal(p.share.teal, 0, `line ${i}: teal in the box`);
+    }
+    for (const i of [0, 2, 3]) {
+      const p = await boxPixels(i);
+      assert.ok(p.share[LOOK.fill] >= 0.45, `line ${i}: ${LOOK.fill} fill ${(p.share[LOOK.fill] * 100).toFixed(1)}%`);
+      assert.ok(p.share.white >= 0.12, `line ${i}: white tick ${(p.share.white * 100).toFixed(1)}%`);
+      assert.ok(near(p.edge, p.colours[LOOK.fill], 30), `line ${i}: border ${p.edge}`);
+    }
+    const open = await boxPixels(1);
+    assert.ok(near(open.edge, open.colours[LOOK.openEdge], 30), `open border ${open.edge}, want ${open.colours[LOOK.openEdge]}`);
+    await hover(1);
+    const hot = await boxPixels(1);
+    assert.ok(near(hot.edge, hot.colours[LOOK.fill], 30), `hovered border ${hot.edge}`);
+    assert.ok(hot.share.hoverFill >= 0.98, `hovered fill is ${LOOK.fill} at ${LOOK.hoverFill * 100}%: ${JSON.stringify(hot.share)}`);
+    assert.equal(hot.cursor, 'pointer');
+    await hover(0);
+    const hotDone = await boxPixels(0);
+    assert.ok(hotDone.share[LOOK.fill] >= 0.45 && hotDone.share.white >= 0.12, `hovered done box ${JSON.stringify(hotDone.share)}`);
+    await unhover();
+    assert.equal(await js('ed.el.querySelector("[data-hot]")'), null);
     await agree('fixture');
+  });
+  await test('.ticking marks only a user tick, for 400ms, and never reaches undo, load or Markdown', async () => {
+    await fixture('- [ ] dfsadfsad'); await select(0, 9);
+    await clickBox(0);
+    assert.equal(await js("ed.el.firstChild.classList.contains('ticking')"), true);
+    assert.equal(await md(), '- [x] dfsadfsad');
+    await new Promise(r => setTimeout(r, 450));
+    assert.equal(await js("ed.el.firstChild.classList.contains('ticking')"), false);
+    await clickBox(0); await key('z', 2);
+    assert.equal(await js("ed.el.querySelector('.ticking, [data-hot]')"), null, 'undo restored view state');
+    await key('y', 2); assert.equal(await js("ed.el.querySelector('.ticking, [data-hot]')"), null, 'redo restored view state');
+    await fixture('- [x] loaded'); assert.equal(await js("ed.el.querySelector('.ticking')"), null);
+    await agree('after ticking');
   });
   await test('tick and untick: box, tick, strike, dimming and Markdown agree', async () => {
     await fixture('- [ ] dfsadfsad\n- [ ] other');

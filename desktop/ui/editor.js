@@ -266,7 +266,14 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
   // history for native input AND these transactions, including the selection on either side.
   const undoStack = [], redoStack = [];
   let inputBefore = null, compositionBefore = null, lastEdit = 0;
-  const snapshot = () => ({ html: root.innerHTML, selection: bookmark() });
+  const snapshot = () => {
+    // Hover and the tick animation are view state, not part of the note: never kept in undo.
+    const was = hot, anim = [...root.querySelectorAll('.ticking')];
+    setHot(null); anim.forEach(l => l.classList.remove('ticking'));
+    const html = root.innerHTML;
+    setHot(was); anim.forEach(l => l.classList.add('ticking'));
+    return { html, selection: bookmark() };
+  };
   function record(before, type = '') {
     const after = snapshot();
     if (!before || before.html === after.html) return;
@@ -289,6 +296,7 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
     if (!entry) return;
     to.push(entry);
     const state = redo ? entry.after : entry.before;
+    hot = null;
     root.innerHTML = state.html;
     root.focus({ preventScroll: true });
     restoreBookmark(state.selection);
@@ -577,17 +585,40 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
     const html = e.clipboardData.getData('text/html');
     transaction(() => insertLines(pastedLines(html, text), !html));
   });
+  // The to-do whose box (as notes.css draws it, plus a 4px margin) is under the pointer.
+  function boxAt(e) {
+    const line = e.target.closest?.('.ln[data-k="todo"]');
+    if (!line || line.parentNode !== root) return null;
+    const r = line.getBoundingClientRect(), b = getComputedStyle(line, '::before');
+    const x = e.clientX - r.left - parseFloat(b.left), y = e.clientY - r.top - parseFloat(b.top);
+    return x >= -4 && x <= parseFloat(b.width) + 4 && y >= -4 && y <= parseFloat(b.height) + 4 ? line : null;
+  }
+  // A user's tick or untick (never load, undo or redo) marks the line .ticking for the look's animation.
+  function ticking(line) {
+    line.classList.remove('ticking');
+    void line.offsetWidth; // restart the animation on a quick second click
+    line.classList.add('ticking');
+    clearTimeout(line.tickTimer);
+    line.tickTimer = setTimeout(() => line.classList.remove('ticking'), 400);
+  }
+  // Hover: data-hot lights the box and shows the pointer. It is view state, never saved or kept in undo.
+  let hot = null;
+  const setHot = (line) => {
+    if (line === hot) return;
+    delete hot?.dataset.hot;
+    hot = line;
+    if (line) line.dataset.hot = '';
+  };
+  root.addEventListener('mousemove', (e) => setHot(boxAt(e)));
+  root.addEventListener('mouseleave', () => setHot(null));
   // A click on a to-do's box ticks it (and saves at once).
   root.addEventListener('mousedown', (e) => {
-    const line = e.target.closest?.('.ln[data-k="todo"]');
-    if (!line || line.parentNode !== root) return;
-    const box = line.getBoundingClientRect();
-    const left = box.left + Number(line.dataset.i || 0) * 24;
-    if (e.clientX >= left && e.clientX <= left + 26) {
-      e.preventDefault();
-      transaction(() => { if (line.dataset.c === '1') delete line.dataset.c; else line.dataset.c = '1'; });
-      onToggleTodo?.();
-    }
+    const line = boxAt(e);
+    if (!line) return;
+    e.preventDefault();
+    transaction(() => { if (line.dataset.c === '1') delete line.dataset.c; else line.dataset.c = '1'; });
+    ticking(line);
+    onToggleTodo?.();
   });
   root.addEventListener('click', (e) => {
     const media = e.target.closest?.('.media');
@@ -606,6 +637,7 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
     el: root,
     load(md) {
       loading = true;
+      hot = null;
       root.replaceChildren(...NF.parse(md || '').map(lineEl));
       normalize();
       paintNumbers();

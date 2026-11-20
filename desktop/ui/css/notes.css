@@ -53,16 +53,26 @@
 .note-body .ln[data-k="ul"], .note-body .ln[data-k="ol"], .note-body .ln[data-k="todo"] { padding-left: calc(var(--ind, 0) * 24px + 26px); }
 .note-body .ln[data-k="ul"]::before { content: "•"; position: absolute; left: calc(var(--ind, 0) * 24px + 8px); color: var(--muted); }
 .note-body .ln[data-k="ol"]::before { content: attr(data-n) "."; position: absolute; left: calc(var(--ind, 0) * 24px); width: 22px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
-/* The box and its tick share one geometry, so no font metrics or glyph fallback can move the tick out of the box
-   (the old 12px "✓" glyph sat on the box's top edge). The box, the tick, the strike and the dimming all come from
-   data-c alone; the editor strips the inline colour/decoration Chromium writes when it merges lines, so nothing
-   inside a line can override them. tools/notes-editor-webview.mjs samples the pixels inside a checked box. */
+/* ---- to-do look: the ONE place the box, tick and done line are styled ----
+   Contract with editor.js (state never lives here): a to-do line is .ln[data-k="todo"]; data-c="1" when done.
+   ::before is the box (the editor hit-tests its left/top/width/height, plus 4px); ::after is the tick (shown
+   only when done). data-hot is on the line while the pointer is over its box; .ticking is on the line for 400ms
+   after the user ticks or unticks it (never on load, undo or redo), for an animation. The editor strips any inline
+   colour/decoration inside lines, so these rules always win. tools/notes-editor-webview.mjs checks that a done box
+   shows a visible tick, an open one is empty, and pins the current look (its LOOK constants).
+   Placeholder: the orange box approved Oct 24 (d62105d; Android, iOS, Tasks). Restyle only with Maro's OK. */
 .note-body .ln[data-k="todo"]::before,
-.note-body .ln[data-k="todo"][data-c="1"]::after { content: ""; position: absolute; box-sizing: border-box; left: calc(var(--ind, 0) * 24px + 2px); top: .38em; width: 14px; height: 14px; }
-.note-body .ln[data-k="todo"]::before { border: 1.5px solid var(--muted); cursor: pointer; transition: background-color var(--quick) var(--ease), border-color var(--quick) var(--ease); }
-.note-body .ln[data-k="todo"][data-c="1"]::before { background: var(--teal); border-color: var(--teal); }
-.note-body .ln[data-k="todo"][data-c="1"]::after { background: var(--bg); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3.5 7.2L6 9.7L10.5 4.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='square'/%3E%3C/svg%3E") 0 0 / 14px 14px no-repeat; pointer-events: none; }
+.note-body .ln[data-k="todo"][data-c="1"]::after { content: ""; position: absolute; box-sizing: border-box; left: calc(var(--ind, 0) * 24px + 1px); top: calc((1.7em - 16px) / 2); width: 16px; height: 16px; }
+/* 1.5px border as an inset shadow: a real border snaps to 1 device px at 125%. */
+.note-body .ln[data-k="todo"]::before { --edge: var(--muted); border: 0; border-radius: 3px; background: transparent; box-shadow: inset 0 0 0 1.5px var(--edge); transition: background-color var(--quick) var(--ease), box-shadow var(--quick) var(--ease); }
+.note-body .ln[data-k="todo"][data-hot]::before { --edge: var(--orange); background: color-mix(in srgb, var(--orange) 12%, transparent); }
+.note-body .ln[data-k="todo"][data-c="1"]::before { --edge: var(--orange); background: var(--orange); }
+.note-body .ln[data-k="todo"][data-c="1"][data-hot]::before { --edge: color-mix(in srgb, var(--orange) 92%, white); background: color-mix(in srgb, var(--orange) 92%, white); }
+/* White 11px Material "Check" (as on Android) as a mask: never a font glyph. */
+.note-body .ln[data-k="todo"][data-c="1"]::after { background: #fff; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='3.41 3.5 17.59 17.59'%3E%3Cpath d='M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z'/%3E%3C/svg%3E") center / 11px 11px no-repeat; pointer-events: none; }
+.note-body .ln[data-k="todo"][data-hot] { cursor: pointer; }
 .note-body .ln[data-k="todo"][data-c="1"] { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }
+/* ---- end of to-do look ---- */
 .note-body code { font: 13.5px var(--mono); background: var(--surface3); padding: 1px 5px; }
 .note-body a { color: var(--fg); text-decoration-color: var(--accent); }
 .note-body .media { padding: 6px 0; cursor: pointer; user-select: none; }
