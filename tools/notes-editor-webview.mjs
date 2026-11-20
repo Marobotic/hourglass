@@ -36,6 +36,12 @@ async function key(key, modifiers = 0) {
 }
 const type = text => send('Input.insertText', { text });
 const md = () => js('ed.markdown()');
+async function waitFor(expression, expected, timeout = 5000) {
+  const until = Date.now() + timeout;
+  let value;
+  do { value = await js(expression); if (value === expected) return; await new Promise(r => setTimeout(r,30)); } while (Date.now() < until);
+  assert.equal(value, expected, expression);
+}
 const select = (line, offset, endLine = line, endOffset = offset) => js(`pick(${line},${offset},${endLine},${endOffset})`);
 const fixture = text => js(`ed.load(${JSON.stringify(text)}); ed.focus(false); changes = 0; document.querySelector('.note-page').scrollTop=0`);
 const paste = (text, html = '') => js(`(() => { const d=new DataTransfer(); d.setData('text/plain',${JSON.stringify(text)}); d.setData('text/html',${JSON.stringify(html)}); ed.el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true})); })()`);
@@ -199,12 +205,13 @@ try {
     await js("driveReady({file_base:'http://127.0.0.1:1/files/',key:'isolated'})");
     await key('z',2); assert.equal(await js("document.querySelector('.note-body').textContent"),'hello');
     await key('y',2);
-    await key('s',2); await new Promise(r=>setTimeout(r,100));
+    await key('s',2); await waitFor("document.querySelector('.note-status').textContent",'Not saved');
     assert.equal(await js("document.querySelector('.note-status').textContent"),'Not saved');
-    await key('s',2); await new Promise(r=>setTimeout(r,100));
+    await key('s',2); await waitFor("document.querySelector('.note-status').textContent",'Saved');
     assert.equal(await js('writes.length'),2); assert.equal(await js('writes[1].body'),'hello!');
     assert.equal(await js("document.querySelector('.note-status').textContent"),'Saved');
-    await type('a'); await key('s',2); await type('b'); await key('s',2); await new Promise(r=>setTimeout(r,180));
+    await type('a'); await key('s',2); await type('b'); await key('s',2);
+    await waitFor('writes.at(-1).body','hello!ab'); await waitFor("document.querySelector('.note-status').textContent",'Saved');
     assert.equal(await js('maxConcurrent'),1); assert.equal(await js('writes.at(-1).body'),'hello!ab');
     await js('notePage.unmount()');
   });
