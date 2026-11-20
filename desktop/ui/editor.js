@@ -138,6 +138,19 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
     root.classList.toggle('blank', root.children.length === 1 && !root.firstElementChild.classList.contains('media') && !root.textContent.length);
   }
 
+  // Chromium keeps the look of text it moves between lines (Backspace or Delete joining lines, typing over several
+  // lines, copying a checked to-do) by writing inline color and text-decoration. Notes have no text colour, and a
+  // to-do's strike and dimming belong to its line (data-c), so these never stay: text joined into a checked to-do
+  // otherwise showed plain and unstruck beside a ticked box.
+  const LINE_STATE = ['color', 'background-color', 'text-decoration', '-webkit-text-fill-color'];
+  function dropLineState(el) {
+    for (const n of [el, ...el.querySelectorAll('[style], font[color]')]) {
+      n.removeAttribute('color');
+      for (const p of LINE_STATE) n.style.removeProperty(p);
+      if (!n.style.length) n.removeAttribute('style');
+    }
+  }
+
   // Anything the browser made that isn't a line becomes one.
   function normalize() {
     const keep = bookmark();
@@ -153,6 +166,12 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
       const ln = h('div', { class: 'ln', 'data-k': 'p' });
       node.replaceWith(ln);
       ln.append(node);
+    }
+    for (const ln of root.children) if (!ln.classList.contains('media')) dropLineState(ln);
+    for (const w of root.querySelectorAll('.ln:not(.media) span:not([style]):not([data-font]):not([data-size]), .ln:not(.media) font:not([face]):not([size])')) {
+      const line = lineOf(w);
+      w.replaceWith(...w.childNodes);
+      line.normalize(); // one text node again, shaped like the same text after a reload
     }
     // execCommand('fontSize') writes <font size="7">: make it our own span with the chosen px size.
     for (const f of root.querySelectorAll('font[size="7"]')) {
@@ -505,7 +524,7 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
           block.dataset.i = String(Math.max(0, Math.min(6, Number(node.dataset.i) || indent)));
           if (/^H[1-6]$/.test(tag)) block.dataset.h = String(Math.min(3, Number(tag[1])));
           if (block.dataset.h) { block.style.removeProperty('font-size'); block.style.removeProperty('font-weight'); }
-          if (block.dataset.k === 'todo' && block.dataset.c === '1') { block.style.removeProperty('text-decoration'); block.style.removeProperty('text-decoration-line'); }
+          if (block.dataset.k === 'todo' && block.dataset.c === '1') dropLineState(block);
           lines.push(...readBlock(block));
           for (const list of node.children) if (list.tagName === 'UL' || list.tagName === 'OL') visit(list, list.tagName === 'UL' ? 'ul' : 'ol', indent + 1);
         } else inline.append(node.cloneNode(true));
