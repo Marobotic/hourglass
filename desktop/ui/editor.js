@@ -585,13 +585,14 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
     const html = e.clipboardData.getData('text/html');
     transaction(() => insertLines(pastedLines(html, text), !html));
   });
-  // The to-do whose box (as notes.css draws it, plus a 4px margin) is under the pointer.
+  // The to-do whose box (as notes.css draws it, plus the look's --hit margin) is under the pointer.
   function boxAt(e) {
     const line = e.target.closest?.('.ln[data-k="todo"]');
     if (!line || line.parentNode !== root) return null;
     const r = line.getBoundingClientRect(), b = getComputedStyle(line, '::before');
+    const m = parseFloat(getComputedStyle(line).getPropertyValue('--hit')) || 4;
     const x = e.clientX - r.left - parseFloat(b.left), y = e.clientY - r.top - parseFloat(b.top);
-    return x >= -4 && x <= parseFloat(b.width) + 4 && y >= -4 && y <= parseFloat(b.height) + 4 ? line : null;
+    return x >= -m && x <= parseFloat(b.width) + m && y >= -m && y <= parseFloat(b.height) + m ? line : null;
   }
   // A user's tick or untick (never load, undo or redo) marks the line .ticking for the look's animation.
   function ticking(line) {

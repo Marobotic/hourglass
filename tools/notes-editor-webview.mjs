@@ -83,52 +83,60 @@ async function shot(clip) {
 }
 const rgb = css => css.match(/[\d.]+/g).slice(0, 3).map(v => css.startsWith('color(') ? Math.round(v * 255) : Number(v)); // rgb() or color(srgb 0..1)
 const near = (p, c, tol) => Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]) < tol;
-// A to-do's box at line i on screen: its geometry, the share of its centre in each colour, and its border colour
-// (the median along the middle of its left edge). Reference colours come from the theme and the empty line end.
+const mix = (a, b, t) => a.map((v, j) => v + (b[j] - v) * t);
+// A to-do's box at line i on screen: geometry, the share of its centre in each colour, its ring (the median along
+// the middle of its left edge), its corner pixel, and where its white tick sits. Colours come from the theme (read
+// once: a probe element changes layout, and Chromium then replays the real cursor as a mousemove) and from the
+// empty end of the line.
 async function boxPixels(i) {
   const b = await js(`(() => { const l=ed.el.children[${i}], r=l.getBoundingClientRect(), s=getComputedStyle(l,'::before');
-    // Resolved once: a probe element changes layout, and Chromium then replays the real cursor as a mousemove.
     const col = v => (window.themeColours ??= {})[v] ??= (() => { const d=document.createElement('i'); d.style.color=v; ed.el.append(d); const c=getComputedStyle(d).color; d.remove(); return c; })();
     return { x:r.left+parseFloat(s.left), y:r.top+parseFloat(s.top), width:parseFloat(s.width), height:parseFloat(s.height), radius:s.borderTopLeftRadius,
-      edgeCss:s.boxShadow, top:parseFloat(s.top), lineHeight:parseFloat(getComputedStyle(l).lineHeight), cursor:getComputedStyle(l).cursor,
-      left:parseFloat(s.left), ind:Number(l.dataset.i||0), end:[r.right-3, r.top+parseFloat(s.top)+8],
-      orange:col('var(--orange)'), muted:col('var(--muted)'), teal:col('var(--teal)') }; })()`);
+      ring:s.boxShadow, top:parseFloat(s.top), cursor:getComputedStyle(l).cursor, left:parseFloat(s.left), ind:Number(l.dataset.i||0), end:[r.right-3, r.top+parseFloat(s.top)+8],
+      accent:col('var(--accent)'), muted:col('var(--muted)'), teal:col('var(--teal)'), orange:col('var(--orange)') }; })()`);
   const img = await shot({ x: b.x, y: b.y, width: b.width, height: b.height });
   const ref = await shot({ x: b.end[0], y: b.end[1], width: 1, height: 1 });
   const k = img.w / b.width, at = (x, y) => [...img.px.subarray((y * img.w + x) * 4, (y * img.w + x) * 4 + 3)];
-  const bg = [...ref.px.subarray(0, 3)], orange = rgb(b.orange), muted = rgb(b.muted), teal = rgb(b.teal);
-  const hoverFill = bg.map((v, j) => v + (orange[j] - v) * 0.12);
-  const share = { orange: 0, white: 0, bg: 0, hoverFill: 0, teal: 0 }, inset = Math.ceil(3 * k);
+  const bg = [...ref.px.subarray(0, 3)], white = [255, 255, 255];
+  const colours = { accent: rgb(b.accent), muted: rgb(b.muted), teal: rgb(b.teal), orange: rgb(b.orange) };
+  colours.accentHi = mix(colours.accent, white, 0.12); colours.hoverFill = mix(bg, colours.accent, 0.14);
+  const share = { accent: 0, accentHi: 0, white: 0, bg: 0, hoverFill: 0, teal: 0, orange: 0 }, inset = Math.ceil(3 * k);
   let total = 0;
+  const counts = new Map(), centre = [];
   for (let y = inset; y < img.h - inset; y++) for (let x = inset; x < img.w - inset; x++) {
-    const p = at(x, y); total++;
-    if (near(p, orange, 30)) share.orange++;
-    else if (near(p, [255, 255, 255], 40)) share.white++;
-    else if (near(p, hoverFill, 8)) share.hoverFill++;
+    const p = at(x, y); total++; centre.push(p);
+    if (near(p, colours.accent, 24)) share.accent++;
+    else if (near(p, colours.accentHi, 12)) share.accentHi++;
+    else if (near(p, white, 40)) share.white++;
+    else if (near(p, colours.hoverFill, 8)) share.hoverFill++;
     else if (near(p, bg, 6)) share.bg++;
-    if (near(p, teal, 30)) share.teal++;
+    if (near(p, colours.teal, 30)) share.teal++;
+    if (near(p, colours.orange, 30)) share.orange++;
+    const q = p.map(v => v >> 4).join(); counts.set(q, (counts.get(q) || 0) + 1);
   }
   for (const c in share) share[c] /= total;
   // Any look: the box's own fill is the most common colour in its centre; the tick is what clearly differs from it.
-  const counts = new Map(), centre = [];
-  for (let y = inset; y < img.h - inset; y++) for (let x = inset; x < img.w - inset; x++) { const p = at(x, y); centre.push(p); const q = p.map(v => v >> 4).join(); counts.set(q, (counts.get(q) || 0) + 1); }
   const mode = [...counts].sort((p, q) => q[1] - p[1])[0][0].split(',').map(v => v * 16 + 8);
   const contrast = centre.filter(p => !near(p, mode, 80)).length / centre.length;
+  // The tick's ink: the extent of near-white pixels, in css px from the box's top-left.
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (let y = 0; y < img.h; y++) for (let x = 0; x < img.w; x++) if (near(at(x, y), white, 90)) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  const tick = x1 < 0 ? null : { cx: (x0 + x1 + 1) / 2 / k, cy: (y0 + y1 + 1) / 2 / k, w: (x1 - x0 + 1) / k, h: (y1 - y0 + 1) / k };
   const edge = []; for (let y = Math.round(5 * k); y < Math.round(11 * k); y++) edge.push(at(Math.floor(0.75 * k), y));
   edge.sort((p, q) => p[0] + p[1] + p[2] - q[0] - q[1] - q[2]);
-  return { ...b, share, contrast, edge: edge[edge.length >> 1], bg, colours: { orange, muted, hoverFill } };
+  return { ...b, share, contrast, tick, corner: at(0, 0), edge: edge[edge.length >> 1], bg, colours };
 }
-// Hover: the editor's hit test (box plus 4px) is checked with mousemoves read back at once; the hovered look is then
+// Hover: the editor's hit test (box plus --hit, 5px) is checked with mousemoves read back at once; the hovered look is then
 // pinned by the data-hot hook itself, because Chromium replays the laptop's real cursor as a mousemove after any
 // restyle, which would clear a hover made by a CDP mouse move.
 const hover = async i => {
   const hit = await js(`(() => { const l=ed.el.children[${i}], r=l.getBoundingClientRect(), s=getComputedStyle(l,'::before');
     const at = (dx, dy) => { l.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: r.left+parseFloat(s.left)+dx, clientY: r.top+parseFloat(s.top)+dy })); return l.hasAttribute('data-hot'); };
-    const res = [at(19, 8), at(-2.5, -2.5), at(8, 8), at(21.5, 8), at(8, 21.5)]; // constructed events round clientX/Y to whole px
+    const res = [at(19, 8), at(-2.5, -2.5), at(8, 8), at(20.5, 8), at(22.5, 8), at(8, 22.5)]; // constructed events round clientX/Y to whole px
     ed.el.dispatchEvent(new MouseEvent('mouseleave'));
     l.dataset.hot = '';
     return res; })()`);
-  assert.deepEqual(hit, [true, true, true, false, false], 'the box answers the pointer over itself plus 4px, not beyond');
+  assert.deepEqual(hit, [true, true, true, true, false, false], 'the box answers the pointer over itself plus 5px, not beyond');
   await js(`Promise.all(ed.el.getAnimations({ subtree: true }).map(a => a.finished.catch(() => {})))`);
 };
 const unhover = async () => {
@@ -145,13 +153,18 @@ async function agree(label = '') {
     const md = ed.markdown().split('\\n').filter(l => /^\\s*- \\[[ x]\\] /.test(l)).map(l => /\\[x\\]/.test(l));
     const lines = [...ed.el.children].filter(l => l.dataset.k === 'todo');
     const plain = getComputedStyle(ed.el).color, out = [];
+    // How an open and a done box draw in this look: fresh lines, off screen, no transitions.
+    const sig = l => { const b = getComputedStyle(l, '::before'); return b.boxShadow + '|' + b.backgroundColor; };
+    const probe = document.createElement('div'); probe.className = 'note-body'; probe.style.cssText = 'position:fixed;left:-9999px;top:0';
+    probe.innerHTML = '<div class="ln" data-k="todo">a</div><div class="ln" data-k="todo" data-c="1">a</div>'; document.body.append(probe);
+    const ref = [sig(probe.children[0]), sig(probe.children[1])]; probe.remove();
     if (md.length !== lines.length) out.push('to-do count ' + lines.length + ' on screen, ' + md.length + ' saved');
     lines.forEach((l, i) => {
       const c = l.dataset.c === '1', s = getComputedStyle(l), b = getComputedStyle(l, '::before'), a = getComputedStyle(l, '::after');
-      const filled = b.backgroundColor !== 'rgba(0, 0, 0, 0)';
+      const drawn = sig(l);
       if (md[i] !== c) out.push(i + ': saved ' + (md[i] ? '[x]' : '[ ]') + ' but line data-c=' + (l.dataset.c || ''));
-      if (filled !== c) out.push(i + ': box ' + (filled ? 'filled' : 'empty') + ' but data-c=' + (l.dataset.c || ''));
-      if ((a.content !== 'none' && a.maskImage.includes('svg')) !== c) out.push(i + ': tick ' + a.content + ' for data-c=' + (l.dataset.c || ''));
+      if (drawn !== ref[c ? 1 : 0]) out.push(i + ': box drawn ' + (drawn === ref[1] ? 'done' : drawn === ref[0] ? 'open' : drawn) + ' but data-c=' + (l.dataset.c || ''));
+      if ((a.content !== 'none' && /svg/.test(a.backgroundImage + a.maskImage)) !== c) out.push(i + ': tick ' + a.content + ' for data-c=' + (l.dataset.c || ''));
       if (s.textDecorationLine.includes('line-through') !== c) out.push(i + ': strike ' + s.textDecorationLine);
       if ((s.color !== plain) !== c) out.push(i + ': line colour ' + s.color);
       for (const el of l.querySelectorAll('*')) {
@@ -165,7 +178,7 @@ async function agree(label = '') {
   })()`);
   assert.deepEqual(bad, [], label);
   // Pixels: this editor, then a fresh editor loaded from its Markdown in the same place.
-  const clip = await js(`(() => { ed.el.blur(); const r=ed.el.getBoundingClientRect(); return { x:r.left, y:r.top, width:r.width, height:Math.min(r.height, 300) }; })()`);
+  const clip = await js(`(() => { ed.el.blur(); ed.el.querySelectorAll('[data-hot]').forEach(l => delete l.dataset.hot); const r=ed.el.getBoundingClientRect(); return { x:r.left, y:r.top, width:r.width, height:Math.min(r.height, 300) }; })()`);
   const now = await shot(clip);
   await js(`(() => { window.ed2=createEditor({}); ed2.load(ed.markdown()); ed.el.style.display='none'; ed.el.after(ed2.el); })()`);
   const fresh = await shot(clip);
@@ -246,49 +259,62 @@ try {
     const open = await boxPixels(1);
     assert.ok(open.share.bg >= 0.98, `open box centre is not empty: ${JSON.stringify(open.share)}`);
   });
-  // Pins the current look in notes.css (the to-do look block). Change LOOK together with that block, only with Maro's OK.
-  const LOOK = { size: 16, radius: '3px', edge: /1.5px inset|inset.*1.5px/, top: (25.5 - 16) / 2, left: 1, fill: 'orange', tick: [255, 255, 255], openEdge: 'muted', hoverFill: 0.12 };
-  await test('the to-do look matches LOOK: orange box with a white tick, muted and empty when open', async () => {
+  // Pins Maro's chosen look (2026-11-20, notes.css "to-do look" block). Change LOOK with that block, only with his OK.
+  const LOOK = { size: 16, radius: '5px', ring: /1.5px inset|inset.*1.5px/, top: Math.round((25.5 - 16) / 2), left: 2 };
+  await test("the to-do look is Maro's: red rounded square, centred white tick, muted empty ring when open", async () => {
     await fixture('- [x] done\n- [ ] open\n  - [x] nested\n- [x] <span style="font-size: 24px">big</span>');
     await unhover();
     for (const i of [0, 1, 2, 3]) {
       const p = await boxPixels(i);
-      assert.equal(p.width, LOOK.size); assert.equal(p.height, LOOK.size); assert.equal(p.radius, LOOK.radius); assert.match(p.edgeCss, LOOK.edge);
-      assert.ok(Math.abs(p.top - LOOK.top) < 0.01, `line ${i}: box top ${p.top}`);
+      assert.equal(p.width, LOOK.size); assert.equal(p.height, LOOK.size); assert.equal(p.radius, LOOK.radius);
+      assert.equal(p.top, LOOK.top, `line ${i}: box top ${p.top}, on whole px, centred on the first row`);
       assert.equal(p.left, p.ind * 24 + LOOK.left, `line ${i}: box at the item's indent`);
-      assert.equal(p.share.teal, 0, `line ${i}: teal in the box`);
+      assert.ok(near(p.corner, p.bg, 12), `line ${i}: corner ${p.corner} is not rounded`);
+      assert.equal(p.share.teal + p.share.orange, 0, `line ${i}: teal or orange in the box`);
     }
     for (const i of [0, 2, 3]) {
       const p = await boxPixels(i);
-      assert.ok(p.share[LOOK.fill] >= 0.45, `line ${i}: ${LOOK.fill} fill ${(p.share[LOOK.fill] * 100).toFixed(1)}%`);
+      assert.match(p.ring, /8px inset|inset.*8px/, `line ${i}: done ring ${p.ring}`);
+      assert.ok(p.share.accent >= 0.45, `line ${i}: red fill ${(p.share.accent * 100).toFixed(1)}%`);
       assert.ok(p.share.white >= 0.12, `line ${i}: white tick ${(p.share.white * 100).toFixed(1)}%`);
-      assert.ok(near(p.edge, p.colours[LOOK.fill], 30), `line ${i}: border ${p.edge}`);
+      assert.ok(near(p.edge, p.colours.accent, 24), `line ${i}: edge ${p.edge}`);
+      assert.ok(p.tick && Math.abs(p.tick.cx - 8) <= 1 && Math.abs(p.tick.cy - 8) <= 1, `line ${i}: tick not centred: ${JSON.stringify(p.tick)}`);
     }
     const open = await boxPixels(1);
-    assert.ok(near(open.edge, open.colours[LOOK.openEdge], 30), `open border ${open.edge}, want ${open.colours[LOOK.openEdge]}`);
+    assert.match(open.ring, LOOK.ring);
+    assert.ok(near(open.edge, open.colours.muted, 30), `open ring ${open.edge}, want muted ${open.colours.muted}`);
+    assert.ok(open.share.bg >= 0.98 && !open.tick, `open centre is not transparent: ${JSON.stringify(open.share)}`);
     await hover(1);
     const hot = await boxPixels(1);
-    assert.ok(near(hot.edge, hot.colours[LOOK.fill], 30), `hovered border ${hot.edge}`);
-    assert.ok(hot.share.hoverFill >= 0.98, `hovered fill is ${LOOK.fill} at ${LOOK.hoverFill * 100}%: ${JSON.stringify(hot.share)}`);
+    assert.ok(near(hot.edge, hot.colours.accent, 30), `hovered ring ${hot.edge}`);
+    assert.ok(hot.share.hoverFill >= 0.98, `hovered fill is red at 14%: ${JSON.stringify(hot.share)}`);
     assert.equal(hot.cursor, 'pointer');
     await hover(0);
     const hotDone = await boxPixels(0);
-    assert.ok(hotDone.share[LOOK.fill] >= 0.45 && hotDone.share.white >= 0.12, `hovered done box ${JSON.stringify(hotDone.share)}`);
+    assert.ok(hotDone.share.accentHi >= 0.45 && hotDone.share.white >= 0.12, `hovered done box is lighter red: ${JSON.stringify(hotDone.share)}`);
     await unhover();
     assert.equal(await js('ed.el.querySelector("[data-hot]")'), null);
     await agree('fixture');
   });
-  await test('.ticking marks only a user tick, for 400ms, and never reaches undo, load or Markdown', async () => {
+  await test('only a user tick draws the tick in; untick, load, undo and redo show the final state at once', async () => {
     await fixture('- [ ] dfsadfsad'); await select(0, 9);
+    const clip = await js(`(() => { const l=ed.el.firstChild, r=l.getBoundingClientRect(), s=getComputedStyle(l,'::before'); return { x:r.left+parseFloat(s.left), y:r.top+parseFloat(s.top), width:16, height:16 }; })()`);
+    const whites = async () => { const img = await shot(clip); let n = 0; for (let i = 0; i < img.px.length; i += 4) if (near([img.px[i], img.px[i + 1], img.px[i + 2]], [255, 255, 255], 90)) n++; return n; };
     await clickBox(0);
+    const early = await whites(); // well inside the 170ms delay
     assert.equal(await js("ed.el.firstChild.classList.contains('ticking')"), true);
     assert.equal(await md(), '- [x] dfsadfsad');
     await new Promise(r => setTimeout(r, 450));
+    const done = await whites();
     assert.equal(await js("ed.el.firstChild.classList.contains('ticking')"), false);
-    await clickBox(0); await key('z', 2);
+    assert.ok(early === 0 && done > 20, `tick drawn in: ${early} white px at the start, ${done} at the end`);
+    await clickBox(0); assert.equal(await whites(), 0, 'untick hides the tick at once');
+    await key('z', 2); assert.ok(await whites() > 20, 'undo shows the tick at once');
     assert.equal(await js("ed.el.querySelector('.ticking, [data-hot]')"), null, 'undo restored view state');
-    await key('y', 2); assert.equal(await js("ed.el.querySelector('.ticking, [data-hot]')"), null, 'redo restored view state');
+    await key('y', 2); assert.equal(await whites(), 0, 'redo of the untick');
+    await key('z', 2); assert.ok(await whites() > 20, 'undo again');
     await fixture('- [x] loaded'); assert.equal(await js("ed.el.querySelector('.ticking')"), null);
+    assert.ok(await whites() > 20, 'a loaded done to-do shows its tick at once');
     await agree('after ticking');
   });
   await test('tick and untick: box, tick, strike, dimming and Markdown agree', async () => {
