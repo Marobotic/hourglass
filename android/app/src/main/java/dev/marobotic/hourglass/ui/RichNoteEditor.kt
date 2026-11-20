@@ -6,7 +6,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -191,13 +190,23 @@ fun RichTextField(rt: RichText, placeholder: String?, onEdited: () -> Unit, onFo
                 val r = layout.getBoundingBox(at)
                 val side = with(density) { 16.dp.toPx() }
                 val pad = with(density) { 4.dp.toPx() }
-                var where by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+                // Centre the box on the text you can see. getBoundingBox is the whole
+                // line (whose extra 22sp leading sits below the text), so use the
+                // line's baseline and the x-height of the item's first character
+                // instead; an empty item falls back to the line's middle.
+                val first = at + 2
+                val char = rt.text.getOrNull(first)
+                val line = layout.getLineForOffset(at)
+                val centreY = if (char != null && !char.isWhitespace()) {
+                    val em = with(density) { (rt.styles.getOrNull(first)?.size ?: NoteFormat.DEFAULT_SIZE).toFloat().sp.toPx() }
+                    layout.getLineBaseline(line) - em * 0.26f
+                } else {
+                    (layout.getLineTop(line) + layout.getLineBottom(line)) / 2
+                }
                 TodoBox(
                     done,
-                    Modifier
-                        .offset { IntOffset((r.left - pad).roundToInt(), (r.top + (r.height - side) / 2 - pad).roundToInt()) }
-                        .onGloballyPositioned { where = it },
-                ) { if (!done) Motion.burstAt(where); rt.toggleBox(at); onEdited() }
+                    Modifier.offset { IntOffset((r.left - pad).roundToInt(), (centreY - side / 2 - pad).roundToInt()) },
+                ) { rt.toggleBox(at); onEdited() }
             }
         }
     }
