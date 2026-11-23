@@ -1,0 +1,359 @@
+[
+  {
+    "dir": "meridian",
+    "page": "now",
+    "file": "meridian/now",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "meridian",
+    "page": "schedule",
+    "file": "meridian/schedule",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "meridian",
+    "page": "notes",
+    "file": "meridian/notes",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "meridian",
+    "page": "assistant",
+    "file": "meridian/assistant",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "meridian",
+    "page": "notes-grid",
+    "file": "meridian/notes-grid",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "meridian",
+    "page": "drive",
+    "file": "meridian/drive",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "meridian",
+    "page": "alarms",
+    "file": "meridian/alarms",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "meridian",
+    "page": "reminders",
+    "file": "meridian/reminders",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "meridian",
+    "page": "timers",
+    "file": "meridian/timers",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "meridian",
+    "page": "world",
+    "file": "meridian/world",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "meridian",
+    "page": "attendance",
+    "file": "meridian/attendance",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "meridian",
+    "page": "settings",
+    "file": "meridian/settings",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "meridian",
+    "page": "ring",
+    "file": "meridian/ring",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "meridian",
+    "page": "palette",
+    "file": "meridian/palette",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "meridian",
+    "page": "new",
+    "file": "meridian/new",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "meridian",
+    "page": "phone-now",
+    "file": "meridian/phone-now",
+    "w": 390,
+    "h": 844
+  },
+  {
+    "dir": "meridian",
+    "page": "phone-assistant",
+    "file": "meridian/phone-assistant",
+    "w": 390,
+    "h": 844
+  },
+  {
+    "dir": "index",
+    "page": "now",
+    "file": "index/now",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "index",
+    "page": "schedule",
+    "file": "index/schedule",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "index",
+    "page": "notes",
+    "file": "index/notes",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "index",
+    "page": "assistant",
+    "file": "index/assistant",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "index",
+    "page": "notes-grid",
+    "file": "index/notes-grid",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "index",
+    "page": "drive",
+    "file": "index/drive",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "index",
+    "page": "alarms",
+    "file": "index/alarms",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "index",
+    "page": "reminders",
+    "file": "index/reminders",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "index",
+    "page": "timers",
+    "file": "index/timers",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "index",
+    "page": "world",
+    "file": "index/world",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "index",
+    "page": "attendance",
+    "file": "index/attendance",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "index",
+    "page": "settings",
+    "file": "index/settings",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "index",
+    "page": "ring",
+    "file": "index/ring",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "index",
+    "page": "palette",
+    "file": "index/palette",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "index",
+    "page": "new",
+    "file": "index/new",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "index",
+    "page": "phone-now",
+    "file": "index/phone-now",
+    "w": 390,
+    "h": 844
+  },
+  {
+    "dir": "index",
+    "page": "phone-assistant",
+    "file": "index/phone-assistant",
+    "w": 390,
+    "h": 844
+  },
+  {
+    "dir": "folio",
+    "page": "now",
+    "file": "folio/now",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "folio",
+    "page": "schedule",
+    "file": "folio/schedule",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "folio",
+    "page": "notes",
+    "file": "folio/notes",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "folio",
+    "page": "assistant",
+    "file": "folio/assistant",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "folio",
+    "page": "notes-grid",
+    "file": "folio/notes-grid",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "folio",
+    "page": "drive",
+    "file": "folio/drive",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "folio",
+    "page": "alarms",
+    "file": "folio/alarms",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "folio",
+    "page": "reminders",
+    "file": "folio/reminders",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "folio",
+    "page": "timers",
+    "file": "folio/timers",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "folio",
+    "page": "world",
+    "file": "folio/world",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "folio",
+    "page": "attendance",
+    "file": "folio/attendance",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "folio",
+    "page": "settings",
+    "file": "folio/settings",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "folio",
+    "page": "ring",
+    "file": "folio/ring",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "folio",
+    "page": "palette",
+    "file": "folio/palette",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "folio",
+    "page": "new",
+    "file": "folio/new",
+    "w": 1440,
+    "h": 900
+  },
+  {
+    "dir": "folio",
+    "page": "phone-now",
+    "file": "folio/phone-now",
+    "w": 390,
+    "h": 844
+  },
+  {
+    "dir": "folio",
+    "page": "phone-assistant",
+    "file": "folio/phone-assistant",
+    "w": 390,
+    "h": 844
+  }
+]
