@@ -124,7 +124,9 @@ private class BoxMetrics(val open: Float, val done: Float, val space: Float, val
 
 private class RichVisual(private val styles: List<Run>, private val box: BoxMetrics? = null) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
-        val b = AnnotatedString.Builder(text.text)
+        // The hidden ☐/☑ are laid out as plain spaces (same length, so offsets map 1:1): Reddit Sans and the note
+        // fonts have no ☑, and its fallback is the colour emoji font, whose tall line pushed every to-do apart.
+        val b = AnnotatedString.Builder(text.text.replace(NoteFormat.BOX, " ").replace(NoteFormat.CHECKED, " "))
         var start = 0
         val n = text.text.length
         while (start < n) {
@@ -144,7 +146,7 @@ private class RichVisual(private val styles: List<Run>, private val box: BoxMetr
             if (k.kind == "todo") {
                 val g = ls + k.indent * 2
                 val m = box
-                val spacing = if (m == null) 6.sp else m.toSp(maxOf(0f, m.room - (if (k.checked) m.done else m.open) - m.space))
+                val spacing = if (m == null) 6.sp else m.toSp(maxOf(0f, m.room - m.space - m.space))
                 b.addStyle(SpanStyle(color = Color.Transparent, letterSpacing = spacing), g, g + 1)
                 // A wrapped line hangs under the item's text, not under the box.
                 if (m != null) b.addStyle(ParagraphStyle(textIndent = TextIndent(0.sp, m.toSp(k.indent * 2 * m.space + m.room))), ls, le)
@@ -199,7 +201,7 @@ fun RichTextField(rt: RichText, placeholder: String?, onEdited: () -> Unit, onFo
         // one swallowed taps meant to put the caret at the start of the item's
         // text.
         val layout = rt.layout
-        if (layout != null && layout.layoutInput.text.text == rt.text) {
+        if (layout != null && layout.layoutInput.text.text.length == rt.text.length && layout.layoutInput.text.text == rt.text.replace(NoteFormat.BOX, " ").replace(NoteFormat.CHECKED, " ")) {
             for (at in rt.boxes()) {
                 if (at >= rt.text.length) continue
                 val done = rt.text[at].toString() == NoteFormat.CHECKED

@@ -201,7 +201,7 @@ fun HourglassApp(repo: Repo, initialTab: Int = 0, initialRoute: Route? = null, r
         val top = nav.stack.lastOrNull()
         when (top) {
             is Route.NoteR -> NoteScreen(nav, top.id, version)
-            is Route.CourseR -> Box(Modifier.statusBarsPadding()) { NotesScreen(nav, version, top.id) }
+            is Route.CourseR -> Box(Modifier.statusBarsPadding()) { NotesScreen(nav, version, top.id, onBack = { nav.pop() }) }
             is Route.AssistantR -> AssistantScreen(nav)
             null -> Column(Modifier.fillMaxSize()) {
                 // The top bar (round 5 phone): the logo and Hourglass, then the assistant and Settings.
@@ -215,7 +215,7 @@ fun HourglassApp(repo: Repo, initialTab: Int = 0, initialRoute: Route? = null, r
                     Modifier.fillMaxWidth().background(HColors.accent.copy(alpha = 0.2f)).clickable {
                         ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.parse("package:" + ctx.packageName)))
                     }.padding(horizontal = 16.dp, vertical = 10.dp),
-                ) { T("Allow full-screen alarms so they show over the lock screen  →", 13) }
+                ) { T("Allow full-screen alarms so they show over the lock screen", 13) }
                 // A newer Hourglass is on marobotic.dev (Updates.kt).
                 val upd by Updates.state.collectAsState()
                 LaunchedEffect(Unit) { Updates.check() }
@@ -230,8 +230,8 @@ fun HourglassApp(repo: Repo, initialTab: Int = 0, initialRoute: Route? = null, r
                         T(when {
                             upd.downloading -> "Downloading Hourglass ${a.version}…  ${(upd.progress * 100).toInt()}%"
                             upd.error != null -> "${upd.error}. Tap to try again"
-                            !allowed -> "Hourglass ${a.version} is ready. Tap to allow installing it  →"
-                            else -> "Hourglass ${a.version} is ready. Tap to install  →"
+                            !allowed -> "Hourglass ${a.version} is ready. Tap to allow installing it"
+                            else -> "Hourglass ${a.version} is ready. Tap to install"
                         }, 13)
                     }
                 }

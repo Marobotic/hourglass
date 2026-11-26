@@ -214,7 +214,7 @@ private fun CalendarPage(info: JSONObject, accent: Color) {
                 drawRect(HColors.accent, Offset(w * 0.18f, h * 0.55f), Size(w * 0.64f, h * 0.1f))
                 drawRect(HColors.fg, Offset(w * 0.47f, h * 0.25f), Size(w * 0.06f, h * 0.3f))
                 drawOval(HColors.orange, Offset(w * 0.44f, h * 0.06f), Size(w * 0.12f, h * 0.2f))
-            } else T(if (parts.size >= 2) parts[1] else if (info.optInt("days_until", -1) == 0) "★" else "", 24, bold = true)
+            } else if (parts.size >= 2) T(parts[1], 24, bold = true) else if (info.optInt("days_until", -1) == 0) androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.Cake, "Today", Modifier.size(24.dp), tint = HColors.gold)
         }
     }
 }

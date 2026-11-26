@@ -44,7 +44,7 @@ private fun JSONArray?.objects(): List<JSONObject> = this?.let { a -> (0 until a
 private fun AssistantSettingsPage(onDismissRequest: () -> Unit, title: @Composable () -> Unit, text: @Composable () -> Unit, confirmButton: @Composable () -> Unit, dismissButton: @Composable () -> Unit) {
     Dialog(onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxSize().background(HColors.bg).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            HButton("← Back", onClick = onDismissRequest)
+            HButton("Back", icon = androidx.compose.material.icons.Icons.AutoMirrored.Outlined.ArrowBack, onClick = onDismissRequest)
             title()
             Box(Modifier.weight(1f).fillMaxWidth()) { text() }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { dismissButton(); Spacer(Modifier.width(12.dp)); confirmButton() }
@@ -183,7 +183,7 @@ fun AssistantSettingsDialog(repo: Repo, onDismiss: () -> Unit, onSaved: () -> Un
                                     .onFailure { signin = ""; error = "Could not open claude.com. Open the link again or paste a token instead." }
                             }
                         }
-                        if (hasKey() && signin.isEmpty()) { Spacer(Modifier.width(10.dp)); T("✓ Connected as Claude Pro/Max", 12, HColors.teal) }
+                        if (hasKey() && signin.isEmpty()) { Spacer(Modifier.width(10.dp)); T("Connected as Claude Pro/Max", 12, HColors.teal) }
                     }
                     if (signin == "waiting" || signin == "connecting" || signin == "checking") {
                         T(if (signin == "waiting") "Paste the code from claude.com" else if (signin == "connecting") "Connecting…" else "Checking your Claude plan…", 12, HColors.muted)

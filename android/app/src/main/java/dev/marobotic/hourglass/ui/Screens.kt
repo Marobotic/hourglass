@@ -219,7 +219,7 @@ private fun NowHero(nav: Nav, current: dev.marobotic.hourglass.core.Block?, note
         Box(Modifier.width(3.dp).fillMaxHeight().background(color))
         Column(Modifier.weight(1f).padding(start = 17.dp, end = 16.dp, top = 18.dp, bottom = 18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (live) Chip("■ Live", HColors.accent.copy(alpha = 0.6f + 0.4f * pulse), solid = true) else Chip(if (block.date == today) "Next" else "Next · " + Dates.short(block.date), HColors.muted, outline = true)
+                if (live) Chip("Live", HColors.accent.copy(alpha = 0.6f + 0.4f * pulse), solid = true, dot = true) else Chip(if (block.date == today) "Next" else "Next · " + Dates.short(block.date), HColors.muted, outline = true)
                 Spacer(Modifier.width(6.dp))
                 Chip(kindLabel(block.kind), HColors.muted, outline = true)
                 Grow()
@@ -625,11 +625,24 @@ fun TimersScreen(nav: Nav, version: Int, clock: Long) {
     var length by rememberSaveable { mutableStateOf(25) }
     var dialog by remember { mutableStateOf<Boolean?>(null) } // false: length, true: for later
     LazyColumn(Modifier.fillMaxSize(), contentPadding = ScreenPadding, horizontalAlignment = Alignment.CenterHorizontally) {
-        item { Spacer(Modifier.height(48.dp)) }
-        item { T(current?.optString("label") ?: "Tap the time to change it", 14, HColors.muted) }
+        item { Spacer(Modifier.height(24.dp)) }
+        item { T(current?.optString("label")?.ifBlank { null } ?: if (current != null) "Timer" else "Tap the time to change it", 14, HColors.muted) }
         item {
-            T(Dates.countdown(current?.let { repo.timerLeft(it, clock) } ?: length * 60L), 76, if (current != null) HColors.fg else HColors.muted, bold = true,
-                modifier = Modifier.clickable(enabled = current == null) { dialog = false }.padding(vertical = 8.dp))
+            // The countdown inside a ring that empties second by second (the desktop's timer ring).
+            val left = current?.let { repo.timerLeft(it, clock) } ?: length * 60L
+            val frac = current?.let { (left.toFloat() / maxOf(1, it.optInt("duration_s"))).coerceIn(0f, 1f) } ?: 1f
+            val shown by androidx.compose.animation.core.animateFloatAsState(frac, androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.LinearEasing), label = "timer-ring")
+            val running = current?.optString("state") == "running"
+            Box(Modifier.padding(vertical = 12.dp).size(280.dp).clickable(enabled = current == null) { dialog = false }, contentAlignment = Alignment.Center) {
+                androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                    val w = 4.dp.toPx()
+                    val tl = Offset(w / 2, w / 2)
+                    val sz = Size(size.width - w, size.height - w)
+                    drawArc(HColors.surface4, 0f, 360f, false, topLeft = tl, size = sz, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+                    if (current != null) drawArc(if (running) HColors.accent else HColors.muted, -90f, 360f * shown, false, topLeft = tl, size = sz, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+                }
+                T(Dates.countdown(left), if (left >= 3600) 56 else 72, if (current != null) HColors.fg else HColors.muted, bold = true, tnum = true, maxLines = 1)
+            }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {

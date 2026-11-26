@@ -225,7 +225,7 @@ fun HButton(text: String, modifier: Modifier = Modifier, primary: Boolean = fals
 }
 
 @Composable
-fun Chip(text: String, tint: Color, solid: Boolean = false, outline: Boolean = false) {
+fun Chip(text: String, tint: Color, solid: Boolean = false, outline: Boolean = false, dot: Boolean = false) {
     // Square tags with a crisp 1 dp edge (Marochy): solid (LIVE: white on red), outlined (LECTURE), or a tint wash.
     Box(
         Modifier.height(24.dp)
@@ -234,7 +234,10 @@ fun Chip(text: String, tint: Color, solid: Boolean = false, outline: Boolean = f
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        T(text.uppercase(), 12, if (solid) Color.White else tint, bold = true, spacing = 1.0, maxLines = 1)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (dot) { SquareDot(if (solid) Color.White else tint, 6.dp); Spacer(Modifier.width(6.dp)) }
+            T(text.uppercase(), 12, if (solid) Color.White else tint, bold = true, spacing = 1.0, maxLines = 1)
+        }
     }
 }
 
@@ -274,7 +277,8 @@ fun PixelLogo(cell: Dp = 3.dp, modifier: Modifier = Modifier, alive: Boolean = f
     // alive: a grain of sand keeps falling through the neck, and a tap turns the glass over.
     var turns by remember { mutableIntStateOf(0) }
     val turn by androidx.compose.animation.core.animateFloatAsState(turns * 180f, androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 300f), label = "logo")
-    val fall = if (alive) androidx.compose.animation.core.rememberInfiniteTransition(label = "sand").animateFloat(
+    // The falling grain loops, so it stands still under the system's Remove animations.
+    val fall = if (alive && !reduceMotion()) androidx.compose.animation.core.rememberInfiniteTransition(label = "sand").animateFloat(
         0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1400, easing = androidx.compose.animation.core.LinearEasing)), label = "grain",
     ) else null
     Canvas(modifier.size(cell * 9, cell * 10).graphicsLayer { rotationZ = turn }.let { if (alive) it.clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { turns++ } else it }) {

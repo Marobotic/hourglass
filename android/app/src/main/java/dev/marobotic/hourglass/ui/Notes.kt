@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.foundation.layout.offset
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Close
@@ -57,7 +59,7 @@ import java.time.LocalDate
 // with its count, + Course), the red Take a note with a to-do list beside it, the list's own search, the class that
 // is live now with today's notes for it, then every note as a card with its course edge.
 @Composable
-fun NotesScreen(nav: Nav, version: Int, initial: String = "all") {
+fun NotesScreen(nav: Nav, version: Int, initial: String = "all", onBack: (() -> Unit)? = null) {
     val repo = nav.repo
     var sel by rememberSaveable { mutableStateOf(initial) } // "all" | "inbox" | "pinned" | course id
     var query by rememberSaveable { mutableStateOf("") }
@@ -89,7 +91,8 @@ fun NotesScreen(nav: Nav, version: Int, initial: String = "all") {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "title") {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
+                if (onBack != null) { IconButton(onBack, Modifier.offset(x = (-12).dp)) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = HColors.fg) } }
+                Column(Modifier.weight(1f).let { if (onBack != null) it.offset(x = (-8).dp) else it }) {
                     T("Notes", 28, bold = true, maxLines = 1)
                     T(when (sel) {
                         "all" -> "${all.size} note${if (all.size == 1) "" else "s"} · ${courses.size} course${if (courses.size == 1) "" else "s"}"

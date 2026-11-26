@@ -567,7 +567,7 @@ internal fun AssistantSnapshotScreen(repo: dev.marobotic.hourglass.data.Repo, va
     Column(Modifier.fillMaxSize().background(HColors.bg).statusBarsPadding().navigationBarsPadding()) {
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                T("✦", 18, HColors.accentInk)
+                Spark(size = 18.dp, still = true)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) { T("Assistant", 15, bold = true); T("Claude plan · Haiku 5.5 · medium", 11, HColors.muted, maxLines = 1) }
                 val st = if (variant == "streaming") "working" else "idle"
@@ -631,7 +631,7 @@ private fun Working(busy: Boolean, current: JSONObject?, now: Long, showSteps: B
                 if (elapsed.isNotBlank()) { Spacer(Modifier.width(8.dp)); T(elapsed, 12, HColors.faint) }
                 if (current != null) {
                     Spacer(Modifier.width(12.dp))
-                    T((if (showSteps) "▴" else "▾") + " What it's doing", 12, HColors.faint, modifier = Modifier.clickable(onClick = onToggle))
+                    Row(Modifier.clickable(onClick = onToggle), verticalAlignment = Alignment.CenterVertically) { Caret(if (showSteps) 'u' else 'd'); T(" What it's doing", 12, HColors.faint) }
                 }
             }
             if (showSteps && current != null) StepList(current.optJSONArray("steps").list())
@@ -681,7 +681,7 @@ private fun Message(m: JSONObject, opener: FileOpener, now: Long, stepsShown: Bo
                 val span = if (thinking.size > 1) thinking.last().optLong("at") - thinking.first().optLong("at") else 0L
                 val caption = pastAssistantStatus(statusWord) + if (span >= 1000) " for ${assistantElapsed(span)}" else ""
                 Row(Modifier.clickable(onClick = onToggleSteps).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    T((if (stepsShown) "▾ " else "▸ ") + caption, 12, HColors.muted)
+                    Caret(if (stepsShown) 'd' else 'r', HColors.muted); Spacer(Modifier.width(2.dp)); T(caption, 12, HColors.muted)
                 }
                 AnimatedVisibility(stepsShown, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) { StepList(thinking) }
             }
@@ -723,13 +723,13 @@ private fun AssistantComposerChips(engine: String, mode: String, onModel: () -> 
         }
         Row(Modifier.clickable(onClick = onModel).padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             T(engine.substringAfter(" · ", engine), 11, HColors.muted, maxLines = 1)
-            T(" ⌄", 12, HColors.faint)
+            Caret('d')
         }
         Box(Modifier.width(1.dp).height(16.dp).background(HColors.border))
         Box {
             Row(Modifier.clickable { menu = true }.padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 T(mode.replaceFirstChar { it.uppercase() }, 11, modeInk, maxLines = 1)
-                T(" ⌄", 12, HColors.faint)
+                Caret('d')
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = HColors.surface, shape = RectangleShape) {
                 listOf("ask" to "Every change waits for approval", "auto" to "Only risky actions wait", "plan" to "Read only: nothing changes", "dangerous" to "Changes apply immediately").forEach { (value, detail) ->
