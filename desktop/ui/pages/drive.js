@@ -298,7 +298,7 @@ export default {
             return;
           }
           swap(box, h('small', { class: 'muted', text: `+${d.added} lines   −${d.removed} lines   (red: only then, green: only now)` }),
-            d.lines.map((l) => h('div', { class: `dl ${l.op}`, text: l.op === 'skip' ? `⋯ ${l.count} lines the same` : (l.op === 'add' ? '+ ' : l.op === 'del' ? '− ' : '  ') + l.text })));
+            d.lines.map((l) => l.op === 'skip' ? h('div', { class: 'dl skip' }, icon('more', 'gl'), ` ${l.count} lines the same`) : h('div', { class: `dl ${l.op}`, text: (l.op === 'add' ? '+ ' : l.op === 'del' ? '− ' : '  ') + l.text })));
         }).catch((e) => { box.textContent = e.message; });
         return box;
       };
@@ -539,7 +539,7 @@ export default {
       return h('div', { class: 'card stripe sync-card', style: { '--c': color } },
         h('div', { class: 'row' },
           h('div', { class: 'col grow' },
-            h('div', { class: 'row' }, icon('folder-open', 'muted'), h('span', { class: 'ellipsis', 'data-tip': p.local, text: p.local }), h('span', { class: 'faint', text: '⇄' }), h('span', { class: 'ellipsis muted', 'data-tip': p.folder_path || 'Drive', text: 'Drive / ' + (p.folder_path || 'Folder').replace(/^Drive\s*\/\s*/i, '') })),
+            h('div', { class: 'row' }, icon('folder-open', 'muted'), h('span', { class: 'ellipsis', 'data-tip': p.local, text: p.local }), icon('swap', 'gl faint'), h('span', { class: 'ellipsis muted', 'data-tip': p.folder_path || 'Drive', text: 'Drive / ' + (p.folder_path || 'Folder').replace(/^Drive\s*\/\s*/i, '') })),
             h('small', { class: 'row' }, h('b', { style: { color, fontWeight: 700, letterSpacing: '.06em' }, text: stateText }), h('span', { class: 'muted', text: p.last_sync ? 'Last synced ' + syncTime(p.last_sync) : 'Not synced yet' }), p.pending ? h('span', { class: 'overdue', text: `· ${p.pending} pending` }) : null)),
           kit.btn('Sync now', () => syncCommand(p.id, 'now'), { compact: true, icon: 'sync', disabled: busy || p.state === 'paused' || p.state === 'syncing' }),
           kit.btn(p.state === 'paused' ? 'Resume' : 'Pause', () => syncCommand(p.id, p.state === 'paused' ? 'resume' : 'pause'), { compact: true, icon: p.state === 'paused' ? 'play' : 'pause', disabled: busy || p.reason === 'mass_delete' }),

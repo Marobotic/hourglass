@@ -113,6 +113,10 @@ const D = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5 M12 19v2.5 M2.5 12H5 M19 12h2.5 M5.3 5.3l1.8 1.8 M16.9 16.9l1.8 1.8 M5.3 18.7l1.8-1.8 M16.9 7.1l1.8-1.8"/>',
   moon: '<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/>',
   circle: '<circle cx="12" cy="12" r="7"/>',
+  // Small marks that stand in for text symbols Reddit Sans lacks (⎿ ⇄ ●), so no fallback font draws them.
+  corner: '<path d="M7 3.5V15h12"/>',
+  swap: '<path d="M4.5 8.5h15 M15.5 4.5l4 4-4 4 M19.5 15.5h-15 M8.5 11.5l-4 4 4 4"/>',
+  dot: '<path class="f" d="M8 8h8v8H8z"/>',
   square: '<path class="f" d="M5 5h14v14H5z"/>',
   'square-o': '<path d="M5 5h14v14H5z"/>',
   info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 10.5v6"/><path class="f" d="M11 7h2v2h-2z"/>',
@@ -131,6 +135,24 @@ const ALIAS = {
 };
 export const ICONS = Object.keys(D).concat(Object.keys(ALIAS));
 export const hasIcon = (name) => !!(D[name] || D[ALIAS[name]]);
+// The assistant's working spark: seven frames of spokes from the centre (iOS Spark), one shown at a time by CSS,
+// on a transparent 14 px box. Each frame: spokes, spoke length (share of the radius), stroke width; 0 spokes is the dot.
+const SPARK = [[0, 0, 0], [4, 0.75, 2], [8, 1, 1.5], [6, 1, 2], [8, 1, 2.25], [8, 0.9, 3], [8, 1, 2.25]];
+export function spark() {
+  const r = 7 - 1.5; // round caps stay inside the 14 px box
+  const frames = SPARK.map(([n, len, w], i) => {
+    if (!n) return `<g style="--i:${i}"><circle cx="7" cy="7" r="1.5" fill="currentColor"/></g>`;
+    const d = Array.from({ length: n }, (_, k) => { const a = (k / n) * 2 * Math.PI - Math.PI / 2; return `M7 7L${(7 + Math.cos(a) * r * len).toFixed(2)} ${(7 + Math.sin(a) * r * len).toFixed(2)}`; }).join('');
+    return `<g style="--i:${i}"><path d="${d}" stroke-width="${w}"/></g>`;
+  }).join('');
+  const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  el.setAttribute('class', 'spark');
+  el.setAttribute('viewBox', '0 0 14 14');
+  el.setAttribute('aria-hidden', 'true');
+  el.innerHTML = frames;
+  return el;
+}
+
 export function icon(name, cls = '') {
   const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   el.setAttribute('class', `ic ${cls}`.trim());

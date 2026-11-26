@@ -130,7 +130,7 @@ export default {
         h('div', { class: 'top' },
           live ? kit.chip('Live', { cls: 'live' }) : kit.chip('Next' + when, { cls: 'line' }),
           block.parts.map((p) => kit.chip(U.kindLabel(p.kind), { cls: 'line' })).slice(0, 3),
-          marked ? kit.chip(U.markTag(marked), { cls: marked === 'attended' ? 'ok' : marked === 'absent' ? 'absent' : '' }) : null,
+          marked ? kit.chip(kit.markLabel(marked), { cls: marked === 'attended' ? 'ok' : marked === 'absent' ? 'absent' : '' }) : null,
           h('span', { class: 'left tnum' })),
         h('h2', { text: block.title }),
         h('div', { class: 'meta', text: meta }),

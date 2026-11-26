@@ -84,9 +84,9 @@
 .tool + .tool { margin-top: -6px; }
 .tline { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; cursor: pointer; min-width: 0; }
 .tline:hover .tname { color: var(--fg); }
-.tdot { width: 16px; flex: none; text-align: center; }
+.tdot { width: 16px; height: 16px; flex: none; align-self: center; display: grid; place-items: center; }
 .tdot.run { color: transparent; position: relative; }
-.tdot.run::before { content: ""; position: absolute; left: 0; top: 7px; width: 4px; height: 4px; background: var(--accent); box-shadow: 6px 0 0 var(--orange), 12px 0 0 var(--gold); animation: pulse 1.2s ease-in-out infinite; }
+.tdot.run::before { content: ""; position: absolute; left: 0; top: 6px; width: 4px; height: 4px; background: var(--accent); box-shadow: 6px 0 0 var(--orange), 12px 0 0 var(--gold); animation: pulse 1.2s ease-in-out infinite; }
 .tdot.ok { color: var(--teal-ink); }
 .tdot.err { color: var(--accent-ink); }
 .tname { color: var(--fg); }
@@ -99,7 +99,7 @@
 .tbody pre { margin: 0; padding: 8px; background: var(--bg); border: 1px solid var(--border); overflow: auto; max-height: 260px; font: 12px/18px var(--ui); white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat:not([data-working]) .tdot.run { animation: none; }
 .think { font: 13px var(--ui); }
-.think-head { display: inline-flex; gap: 8px; padding: 0; border: 0; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
+.think-head { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
 .think-head:hover { color: var(--fg); }
 .think-body { margin: 6px 0 2px 20px; padding: 6px 10px; border-left: 2px solid var(--border); display: grid; gap: 4px; color: var(--faint); font: 13px/20px var(--ui); animation: rise 160ms var(--ease) both; }
 
@@ -130,11 +130,15 @@
 
 /* The live status line, the composer and its footer. */
 .composer-wrap { flex: none; width: min(880px, calc(100% - 2 * var(--pad))); margin: 0 auto 24px; display: grid; gap: 8px; }
-.statusline { display: flex; align-items: center; gap: 8px; padding: 2px 2px 4px; font: 13px var(--ui); color: var(--accent-ink); min-width: 0; }
-.statusline .spark { width: 14px; flex: none; text-align: center; font-weight: 700; animation: spark-shimmer 2s ease-in-out infinite; }
-.statusline .spark::before { content: "✻"; display: inline-block; animation: spark-frames 1.2s steps(1, end) infinite; }
-@keyframes spark-frames { 0% { content: "·"; } 14% { content: "✢"; } 28% { content: "✳"; } 42% { content: "✶"; } 57% { content: "✻"; } 71% { content: "✽"; } 85% { content: "✻"; } }
+.statusline { display: flex; align-items: center; gap: 8px; padding: 2px 2px 4px; font: 13px/18px var(--ui); color: var(--accent-ink); min-width: 0; }
+/* The working spark: an SVG of seven spoke frames (dom.js spark()), each shown for 1.2 s / 7 in turn, its colour fading
+   from the readable red to a light red and back every 2 s. Drawn, not text: Reddit Sans has no ✢ ✳ ✶ ✻ ✽. */
+.statusline .spark { width: 14px; height: 14px; flex: none; color: var(--accent-ink); fill: none; stroke: currentColor; stroke-linecap: round; overflow: visible; animation: spark-shimmer 2s ease-in-out infinite; }
+.statusline .spark g { opacity: 0; animation: spark-frame 1.2s steps(1, end) infinite; animation-delay: calc(var(--i) * 1.2s / 7 - 1.2s); }
+@keyframes spark-frame { 0% { opacity: 1; } 14.2857%, 100% { opacity: 0; } }
 @keyframes spark-shimmer { 0%, 100% { color: var(--accent-ink); } 50% { color: color-mix(in srgb, var(--accent) 45%, var(--on-accent)); } }
+/* Reduce motion: one still frame (the eight even spokes), in the readable red. */
+@media (prefers-reduced-motion: reduce) { .statusline .spark g:nth-child(5) { opacity: 1; } }
 .statusline .sl-verb { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .statusline .sl-meta { color: var(--faint); font-size: 12px; white-space: nowrap; }
 .edit-bar { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 12px; border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--border)); color: var(--accent-ink); font-size: 12px; }
@@ -165,7 +169,7 @@
 .mode-note.m-plan { color: var(--teal); }
 .quiet-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border: 0; background: transparent; box-shadow: inset 0 0 0 1px var(--border); color: var(--muted); font: 500 12px var(--ui); white-space: nowrap; cursor: pointer; }
 .quiet-chip:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 5%, transparent); }
-.chip-caret { color: var(--faint); font-size: 13px; line-height: 13px; }
+.chip-caret { color: var(--faint); }
 .mode-slot { display: inline-flex; }
 .mode-chip.m-dangerous { color: var(--accent-ink); }
 .mode-chip.m-plan { color: var(--teal); }

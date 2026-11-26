@@ -10,7 +10,12 @@ export function btn(label, onclick, { kind = '', icon: ic, compact, sq, big, tit
     ic ? icon(ic) : null, label ? h('span', { class: 'lbl', text: label }) : null, kbd ? h('span', { class: 'kbd', text: kbd }) : null);
 }
 
-export const chip = (text, { tint, cls = '', solid } = {}) => h('span', { class: `chip ${solid ? 'solid' : ''} ${cls}`.trim(), style: tint ? { '--c': tint } : null, text });
+export const chip = (text, { tint, cls = '', solid } = {}) => h('span', { class: `chip ${solid ? 'solid' : ''} ${cls}`.trim(), style: tint ? { '--c': tint } : null, text: typeof text === 'string' ? text : null }, typeof text === 'string' ? null : text);
+
+// An attendance mark as label parts: drawn ✓ / ✗ (Reddit Sans has neither, so they'd fall back to another font) and
+// the – Reddit Sans does have. markLabel('attended') -> [svg, ' attended'].
+export const markIcon = (m) => (m === 'attended' ? icon('check', 'gl') : m === 'absent' ? icon('x', 'gl') : m === 'off' ? '–' : '');
+export const markLabel = (m, word = m) => (m ? [markIcon(m), ' ' + word] : []);
 
 export function section(text, detail, ...extra) {
   return h('div', { class: 'section' }, h('span', { text }), detail ? h('small', { text: detail }) : null, ...extra);
@@ -218,7 +223,7 @@ export function menu(x, y, title, items, { width = 240 } = {}) {
         it.color ? h('i', { class: 'swatch', style: { '--c': it.color } }) : it.iconEl ? it.iconEl.cloneNode(true) : it.icon ? icon(it.icon) : null,
         h('span', { class: 'lbl', text: it.label }),
         it.hint ? h('span', { class: 'sub', text: it.hint }) : null,
-        it.checked ? h('span', { class: 'chk', text: '✓' }) : it.sub ? h('span', { class: 'sub', text: '›' }) : null));
+        it.checked ? h('span', { class: 'chk' }, icon('check')) : it.sub ? h('span', { class: 'sub', text: '›' }) : null));
       }
     };
     render(items);

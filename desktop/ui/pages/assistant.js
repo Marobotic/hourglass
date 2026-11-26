@@ -3,7 +3,7 @@
 // reply streams, one terminal-style line per tool, the live status line, the composer, and the model/effort/mode
 // footer. Everything AssistantPage.qml did is here: queue and steer, retry / edit / undo, plan mode, attachments,
 // pasted pictures, Drive files, lightbox, copy / quote, code copy, drafts, suggestions, settings and usage.
-import { h, icon, logo, swap, debounce } from '../dom.js';
+import { h, icon, logo, spark, swap, debounce } from '../dom.js';
 import { renderMarkdown } from '../chat/md.js';
 import { pickStatusWord, pastTense } from '../chat/status-words.js';
 import { openStream } from '../chat/stream.js';
@@ -338,17 +338,17 @@ export default {
       const el = h('div', { class: `tool ${st}` });
       const summary = toolSummary(t);
       el.append(h('div', { class: 'tline', onclick: () => { ui.tools.has(key) ? ui.tools.delete(key) : ui.tools.add(key); redrawMessage(mid); } },
-        h('span', { class: `tdot ${st}`, text: st === 'run' ? '●' : st === 'ok' ? '✓' : '✕' }),
+        h('span', { class: `tdot ${st}` }, st === 'run' ? null : icon(st === 'ok' ? 'check' : 'x', 'gl')),
         h('span', { class: 'tname', text: t.label || t.tool || 'Tool' }),
         summary ? h('span', { class: 'tsum', text: summary }) : null,
         t.duration_ms != null && st !== 'run' ? h('span', { class: 'tms', text: t.duration_ms >= 1000 ? (t.duration_ms / 1000).toFixed(1) + 's' : t.duration_ms + 'ms' }) : null));
-      if (t.diff && (t.diff.added || t.diff.removed)) el.append(h('div', { class: 'tresult', text: `⎿ +${t.diff.added || 0} −${t.diff.removed || 0} lines` }));
-      else if (st === 'err' && t.output) el.append(h('div', { class: 'tresult err', text: '⎿ ' + oneLine(t.output) }));
+      if (t.diff && (t.diff.added || t.diff.removed)) el.append(h('div', { class: 'tresult' }, icon('corner', 'gl'), ` +${t.diff.added || 0} −${t.diff.removed || 0} lines`));
+      else if (st === 'err' && t.output) el.append(h('div', { class: 'tresult err' }, icon('corner', 'gl'), ' ' + oneLine(t.output)));
       if (ui.tools.has(key)) {
         el.append(h('div', { class: 'tbody' },
           t.input ? [h('b', { text: 'Input' }), h('pre', { text: pretty(t.input) })] : null,
           st === 'run' ? [h('b', { text: '…' }), h('pre', { text: 'Running…' })] : t.output ? [h('b', { text: st === 'err' ? 'Error' : 'Output' }), h('pre', { text: pretty(t.output) })] : null,
-          t.diff?.lines?.length ? [h('b', { text: 'Changes' }), h('div', { class: 'diff' }, t.diff.lines.map((l) => h('div', { class: `dl ${l.op}`, text: l.op === 'skip' ? `⋯ ${l.count} lines the same` : (l.op === 'add' ? '+ ' : l.op === 'del' ? '− ' : '  ') + l.text })))] : null));
+          t.diff?.lines?.length ? [h('b', { text: 'Changes' }), h('div', { class: 'diff' }, t.diff.lines.map((l) => l.op === 'skip' ? h('div', { class: 'dl skip' }, icon('more', 'gl'), ` ${l.count} lines the same`) : h('div', { class: `dl ${l.op}`, text: (l.op === 'add' ? '+ ' : l.op === 'del' ? '− ' : '  ') + l.text })))] : null));
       }
       return el;
     }
@@ -410,7 +410,7 @@ export default {
         const open = ui.steps.has(m.id);
         el.append(h('div', { class: 'think' },
           h('button', { class: 'think-head', onclick: () => { open ? ui.steps.delete(m.id) : ui.steps.add(m.id); redrawMessage(m.id); } },
-            h('span', { text: open ? '▾' : '▸' }), running && !m.text ? `${wordFor(m.id)}…` : `${pastTense(wordFor(m.id))}${stepsDur >= 1000 ? ' for ' + elapsed(stepsDur) : ''}`),
+            icon(open ? 'down' : 'right', 'gl'), running && !m.text ? `${wordFor(m.id)}…` : `${pastTense(wordFor(m.id))}${stepsDur >= 1000 ? ' for ' + elapsed(stepsDur) : ''}`),
           open ? h('div', { class: 'think-body' }, allSteps.map((s) => h('div', { text: s.text.replace(/^Thinking:\s*/, '') }))) : null));
       }
       for (const t of m.tools || []) el.append(toolLine(t, m.id));
@@ -525,7 +525,10 @@ export default {
       const started = cur?.role === 'assistant' ? cur.time : turnStarted || Date.now();
       const u = cur?.role === 'assistant' ? cur.usage : null;
       const meta = [chat.busy ? elapsed(Date.now() - started) : (chat.queue || []).length ? 'waiting' : 'sending', u ? `${tokens((u.input_tokens || 0) + (u.output_tokens || 0))} tokens` : ''].filter(Boolean).join(' · ');
-      swap(statusEl, h('span', { class: 'spark' }), h('span', { class: 'sl-verb', text: word }), h('span', { class: 'sl-meta', text: meta }));
+      // The spark stays the same element, so its frames run on instead of restarting with every repaint.
+      if (!statusEl.firstChild) statusEl.append(spark(), h('span', { class: 'sl-verb' }), h('span', { class: 'sl-meta' }));
+      statusEl.children[1].textContent = word;
+      statusEl.children[2].textContent = meta;
     }
 
     // ---- header, footer, composer state ----
@@ -543,9 +546,9 @@ export default {
       stateEl.textContent = st;
       stateEl.className = `ch-state s-${st}`;
       engineLine.textContent = chat.engine === 'free' || !chat.engine ? 'Free models' : chat.engine === 'claude' ? 'Your Claude plan' : 'Your API key';
-      modelChip.replaceChildren(h('span', { text: `${shortModel() || 'Auto'} · ${chat.effort ? chat.effort.charAt(0).toUpperCase() + chat.effort.slice(1) : 'Default'}` }), h('span', { class: 'chip-caret', text: '⌄' }));
+      modelChip.replaceChildren(h('span', { text: `${shortModel() || 'Auto'} · ${chat.effort ? chat.effort.charAt(0).toUpperCase() + chat.effort.slice(1) : 'Default'}` }), icon('down', 'gl chip-caret'));
       const mode = chat.mode || 'auto';
-      modeChip.replaceChildren(h('span', { text: MODES.find((m) => m.id === mode)?.title || mode }), h('span', { class: 'chip-caret', text: '⌄' }));
+      modeChip.replaceChildren(h('span', { text: MODES.find((m) => m.id === mode)?.title || mode }), icon('down', 'gl chip-caret'));
       modeChip.className = `quiet-chip mode-chip m-${mode}`;
       modeNote.textContent = mode === 'dangerous' ? 'Changes and deletions apply without asking' : mode === 'plan' ? 'It reads and plans, nothing is changed' : '';
       modeNote.className = `mode-note m-${mode}`;
@@ -792,7 +795,7 @@ export default {
         claudeBox.hidden = engine !== 'claude';
         swap(claudeBox,
           h('div', { class: 'row' }, kit.btn(signin === 'starting' ? 'Opening claude.com…' : hasKey() ? 'Sign in again' : 'Sign in with Claude', () => startSignin(), { kind: hasKey() ? '' : 'primary', disabled: !!signin || !s.claude_ready }),
-            hasKey() && !signin ? h('span', { class: 'ok-ink', text: '✓ Connected as Claude Pro/Max' }) : null),
+            hasKey() && !signin ? h('span', { class: 'ok-ink' }, icon('check', 'gl'), ' Connected as Claude Pro/Max') : null),
           signin && signin !== 'starting' ? [h('small', { class: 'muted', text: signin === 'waiting' ? 'Paste the code from claude.com' : signin === 'checking' ? 'Checking your Claude plan…' : 'Connecting…' }),
             h('div', { class: 'row' }, codeF, kit.btn(signin === 'waiting' ? 'Connect' : 'Connecting…', () => finishSignin(), { kind: 'primary', disabled: signin !== 'waiting' }))] : null,
           !s.claude_ready ? h('small', { class: 'faint', text: "Claude Code isn't installed on the server yet: this choice will work once it is." }) : null,

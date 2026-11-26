@@ -262,7 +262,7 @@ export default {
         live ? h('section', { class: 'hero live rail-hero note-live', style: { '--c': live.color } },
           h('div', { class: 'top' }, kit.chip('Live', { cls: 'live' }), h('span', { class: 'left tnum' }, h('b', { text: String(left) }), 'min')),
           h('h2', { text: live.title }), h('div', { class: 'meta', text: [U.kindLabel(live.kind), live.location].filter(Boolean).join(' · ') }),
-          live.mark !== 'attended' ? h('div', { class: 'acts' }, kit.btn('Mark attended', (e) => { ctx.burstAt(e.currentTarget); api.action('mark_session', { event_id: live.event_id, date: live.session_date || live.date, status: 'attended' }).then(() => ctx.refresh()); }, { icon: 'usercheck', compact: true })) : h('div', { class: 'meta teal-ink', text: '✓ attended' })) : null,
+          live.mark !== 'attended' ? h('div', { class: 'acts' }, kit.btn('Mark attended', (e) => { ctx.burstAt(e.currentTarget); api.action('mark_session', { event_id: live.event_id, date: live.session_date || live.date, status: 'attended' }).then(() => ctx.refresh()); }, { icon: 'usercheck', compact: true })) : h('div', { class: 'meta teal-ink' }, kit.markLabel('attended'))) : null,
         todos.length ? h('div', { class: 'card rail-card' }, kit.section('Checklist'),
           h('div', { class: 'big-count tnum' }, String(done), h('span', { text: ` / ${todos.length}` })),
           h('div', { class: 'check-bar' }, h('i', { style: { width: `${(done / todos.length) * 100}%` } }))) : null,

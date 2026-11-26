@@ -1,10 +1,9 @@
 // Attendance: every course with every session so far (AttendancePage.qml). ✓ attended (teal), ✗ absent (red),
 // – off (muted), empty = not marked. Click a box to cycle it. The course cards sit side by side with their rate.
 // The marks stay the original symbols (Maro, 2026-11-23), never coloured squares.
-import { h, swap } from '../dom.js';
+import { h, icon, swap } from '../dom.js';
 
 const NEXT = { '': 'attended', attended: 'absent', absent: 'off', off: 'none' };
-const GLYPH = { attended: '✓', absent: '✗', off: '–', '': '' };
 const TINT = { attended: 'var(--teal)', absent: 'var(--accent)', off: 'var(--muted)', '': 'var(--faint)' };
 
 export default {
@@ -65,13 +64,13 @@ export default {
         h('div', { class: 'row' }, h('b', { class: 'grow ellipsis att-name', text: course.name }),
           h('b', { class: `att-rate tnum ${rate == null ? 'faint' : 'teal-ink'}`, text: rate == null ? '—' : Math.round(rate * 100) + '%' })),
         h('div', { class: 'att-stats tnum' },
-          h('span', { class: 'teal-ink', text: `✓ ${yes} attended` }), h('span', { class: no ? 'ink' : '', text: `✗ ${no} absent` }), h('span', { text: `– ${off} off` }),
-          open ? h('span', { class: 'gold', text: `● ${open} to mark` }) : null, h('span', { class: 'faint', text: `of ${past} so far, ${toCome} to come` })),
+          h('span', { class: 'teal-ink' }, kit.markLabel('attended', `${yes} attended`)), h('span', { class: no ? 'ink' : '' }, kit.markLabel('absent', `${no} absent`)), h('span', { text: `– ${off} off` }),
+          open ? h('span', { class: 'gold' }, icon('dot', 'gl'), ` ${open} to mark`) : null, h('span', { class: 'faint', text: `of ${past} so far, ${toCome} to come` })),
         h('div', { class: 'att-grid' }, list.map((s) => {
           const k = `${course.id}|${s.date}`;
           return h('div', { class: `att-cell ${s.future && !s.mark ? 'future' : ''}` },
             h('button', { class: `att-box ${s.mark ? 'on' : ''} ${s === firstOpen ? 'next' : ''} ${popped === k ? 'pop' : ''}`, style: { '--c': TINT[s.mark] },
-              'data-tip': U.longDate(s.date), text: GLYPH[s.mark], onclick: () => mark(course, s.date, NEXT[s.mark]) }),
+              'data-tip': U.longDate(s.date), onclick: () => mark(course, s.date, NEXT[s.mark]) }, kit.markIcon(s.mark)),
             h('small', { text: U.shortDate(s.date).split(' ').slice(1).join(' ') }));
         })),
         open ? kit.btn(`Mark the ${open} unmarked as attended`, () => { for (const s of list) if (!s.mark && !s.future) mark(course, s.date, 'attended'); }, { kind: 'subtle', icon: 'check', compact: true, cls: 'self-start' }) : null);

@@ -113,7 +113,7 @@ export default {
       const notes = (state.notes || []).filter((n) => n.course_id && n.course_id === o.course_id && (n.session_date === day || n.pinned)).slice(0, 3);
       let mark = o.mark || '';
       const markSeg = o.course_id ? kit.seg([
-        { label: '✓ Attended', value: 'attended', tint: 'var(--teal)' }, { label: '✗ Absent', value: 'absent', tint: 'var(--accent)' }, { label: '– Off', value: 'off', tint: 'var(--muted)' },
+        { icon: 'check', label: 'Attended', value: 'attended', tint: 'var(--teal)' }, { icon: 'x', label: 'Absent', value: 'absent', tint: 'var(--accent)' }, { icon: 'minus', label: 'Off', value: 'off', tint: 'var(--muted)' },
       ], mark, async (v) => {
         const status = v === mark ? 'none' : v;
         const r = await api.action('mark_session', { event_id: o.event_id, date: day, status }).catch(() => null);
@@ -146,7 +146,7 @@ export default {
         height > 40 ? h('span', { class: 'tm tnum' }, h('span', { class: 'tm-range', text: U.range(o.start_time, o.end_time) }), h('span', { class: 'tm-start', text: U.t(o.start_time) })) : null,
         h('b', { text: o.title }),
         height > 84 && (kinds || o.location) ? h('span', { class: 's' }, kinds ? h('span', { class: o.location ? 's-kind' : '', text: kinds }) : null, kinds && o.location ? h('span', { class: 's-kind', text: ' · ' }) : null, o.location ? h('span', { text: o.location }) : null) : null,
-        height > 104 && o.mark ? h('span', { class: `mk ${o.mark}`, text: U.markTag(o.mark) }) : height > 104 && live ? h('span', { class: 's ink', text: U.left(Math.ceil((o.end_ms - state.clock) / 60000)) }) : null,
+        height > 104 && o.mark ? h('span', { class: `mk ${o.mark}` }, kit.markLabel(o.mark)) : height > 104 && live ? h('span', { class: 's ink', text: U.left(Math.ceil((o.end_ms - state.clock) / 60000)) }) : null,
         height > 130 && !live && o.teacher ? h('span', { class: 's s-who', text: U.lead(o.teacher) }) : null);
     }
 
@@ -185,7 +185,7 @@ export default {
           return h('div', {}, kit.section((d === today() ? 'Today · ' : '') + U.longDate(d), items.length ? '' : 'Free'),
             h('div', { class: 'stack8' }, items.map((o) => h('button', { class: 'card hover stripe agenda-item', style: { '--c': o.color }, onclick: () => ctx.openSession(o.parts[0]) },
               h('div', { class: 'row' }, h('b', { class: 'grow', text: U.range(o.start_time, o.end_time) }), h('b', { text: o.location || '' })),
-              h('div', { class: 'ellipsis', style: { opacity: o.mark === 'off' ? 0.6 : 1 }, text: o.title + (o.mark ? '  ' + U.markTag(o.mark) : '') }),
+              h('div', { class: 'ellipsis', style: { opacity: o.mark === 'off' ? 0.6 : 1 } }, o.title, o.mark ? h('span', { class: `mk ${o.mark}` }, '  ', kit.markLabel(o.mark)) : null),
               h('small', { class: 'muted ellipsis', text: [U.partsText(o), U.lead(o.teacher)].filter(Boolean).join('   ·   ') })))));
         })));
     }

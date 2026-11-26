@@ -16,6 +16,8 @@ a { color: var(--fg); text-decoration-color: var(--accent); }
 
 /* Whole-pixel icon sizes (16 / 20 / 32, set with --s): a context never scales one by a fractional em. Strokes are
    a fixed whole-or-half pixel wide whatever the size, so lines stay crisp. */
+/* .gl: an icon standing in for a text symbol (✓ ✗ ⋯ ⌄ ⎿ ⇄) inside a 12–14 px line of text; whole-pixel 12 px. */
+svg.ic.gl { --s: 12px; --w: 2.5px; vertical-align: -1px; }
 svg.ic { width: var(--s, 16px); height: var(--s, 16px); flex: none; display: inline-block; vertical-align: -3px; fill: none; stroke: currentColor; stroke-width: var(--w, 1.5px); stroke-linecap: square; stroke-linejoin: miter; overflow: visible; }
 svg.ic *  { vector-effect: non-scaling-stroke; }
 svg.ic .f { fill: currentColor; stroke: none; }

@@ -217,6 +217,7 @@ button.it:hover .h { color: var(--accent-ink); }
 .att-box.on[style*="accent"] { color: var(--accent-ink); }
 .att-box.on:hover { background: color-mix(in srgb, var(--c) 36%, transparent); }
 .att-box.next { outline: 2px solid var(--accent); outline-offset: 2px; }
+.att-box svg.ic.gl { --s: 16px; --w: 2.25px; vertical-align: 0; }
 .att-box.pop { animation: pop var(--t-sheet) var(--ease); }
 .mark-seg { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; height: 44px; }
 .mark-seg button { font-weight: 700; }
