@@ -79,7 +79,9 @@ object Motion {
 // glows gold when the same key comes back with different content this phone
 // didn't just change. sig: anything that changes with the content (updated_at).
 @Composable
-fun Modifier.lively(key: String, sig: String): Modifier = this.then(LivelyModifier(key, sig))
+fun Modifier.lively(key: String, sig: String): Modifier =
+    // Previews and screenshots (inspection mode) show the settled card.
+    if (androidx.compose.ui.platform.LocalInspectionMode.current) this else this.then(LivelyModifier(key, sig))
 
 @Composable
 private fun LivelyModifier(key: String, sig: String): Modifier {
@@ -165,4 +167,12 @@ object HMotion {
     fun sheetOffset() = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(220, easing = Ease)
     fun exitOffset() = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(120, easing = EaseIn)
     fun meter() = androidx.compose.animation.core.tween<Float>(600, easing = Ease)
+}
+
+// The system's Remove animations (animator duration scale 0). Compose already skips one-shot animations then;
+// looping ones (the live pulse, glows) check this and stand still.
+@Composable
+fun reduceMotion(): Boolean {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    return remember { runCatching { android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }.getOrDefault(false) }
 }

@@ -56,7 +56,25 @@ class Shots {
     @Test fun week() = paparazzi.snapshot { HourglassTheme { HourglassApp(demo(), 1) } }
     @Test fun notes() = paparazzi.snapshot { HourglassTheme { HourglassApp(demo(), 2) } }
     @Test fun time() = paparazzi.snapshot { HourglassTheme { HourglassApp(demo(), TAB_TIME) } }
-    @Test fun ask() = paparazzi.snapshot { HourglassTheme { WithPickers { HourglassApp(demo(), TAB_ASK) } } }
+    @Test fun drive() = paparazzi.snapshot { HourglassTheme { WithPickers { HourglassApp(demo(), TAB_DRIVE) } } }
+    @Test fun attendance() = paparazzi.snapshot { HourglassTheme { HourglassApp(demo(), TAB_SCHEDULE, initialSub = 1) } }
+    @Test fun reminders() = paparazzi.snapshot { HourglassTheme { HourglassApp(demo(), TAB_TIME, initialSub = 1) } }
+    @Test fun timers() = paparazzi.snapshot { HourglassTheme { HourglassApp(demo(), TAB_TIME, initialSub = 2) } }
+    @Test fun worldClock() = paparazzi.snapshot { HourglassTheme { HourglassApp(demo(), TAB_TIME, initialSub = 3) } }
+    // An alarm with its next ring skipped once: struck through in gold, Undo skip.
+    @Test fun timeSkipped() {
+        val repo = demo()
+        val a = repo.addAlarm("Algorithms in 30 min", "06:30", listOf(1, 2, 3, 4, 5, 6, 7), null, null, null)
+        val next = dev.marobotic.hourglass.core.Alarms.nextRing(a, repo.store.all("courses"), repo.events(), System.currentTimeMillis(), repo.zone, null)!!
+        repo.skipAlarm(a.id, next)
+        paparazzi.snapshot { HourglassTheme { HourglassApp(repo, TAB_TIME) } }
+    }
+    // The notes list with to-dos previewed with their boxes.
+    @Test fun notesTodos() {
+        val repo = demo()
+        repo.addNote(repo.courses().first().id, LocalDate.now(), null, "Problem set 3 plan", listOf("- [x] Read chapter 15.3 on LCS", "- [x] Draw the knapsack table for Q2", "- [ ] Write the recurrence for Q4", "- [ ] Ask Dr. Okafor about Q5", "- [ ] Hand it in").joinToString(NL))
+        paparazzi.snapshot { HourglassTheme { HourglassApp(repo, TAB_NOTES) } }
+    }
     @Test fun login() = paparazzi.snapshot { HourglassTheme { LoginScreen(demo()) } }
     @Test fun dayOff() {
         File(paparazzi.context.filesDir, "hourglass.json").delete()

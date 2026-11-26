@@ -406,15 +406,15 @@ fun AssistantScreen(nav: Nav, inTab: Boolean = false) {
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().height(56.dp).padding(start = if (inTab) 16.dp else 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (!inTab) IconButton({ nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = HColors.fg) }
-                T("✦", 18, HColors.accentInk)
-                Spacer(Modifier.width(10.dp))
+                if (inTab) Spacer(Modifier.width(0.dp)) else Spacer(Modifier.width(4.dp))
                 Column(Modifier.weight(1f).clickable { settingsOpen = true }) {
-                    T("Assistant", 15, bold = true)
-                    T(engineLabel(chat), 11, HColors.muted, maxLines = 1)
+                    T("Assistant", 18, bold = true, maxLines = 1)
+                    T(engineLabel(chat), 12, HColors.muted, maxLines = 1)
                 }
                 val st = when { !enabled -> "off"; serverBusy -> "working"; queue.isNotEmpty() -> "queued"; quota != null -> "limit"; else -> "idle" }
                 val stInk = when (st) { "working" -> HColors.accentInk; "queued", "limit" -> HColors.gold; else -> HColors.faint }
-                T(st, 11, stInk, modifier = Modifier.border(1.dp, if (st == "working") HColors.accent.copy(alpha = 0.6f) else HColors.border).padding(horizontal = 8.dp, vertical = 3.dp))
+                // The state tag (round 5): hidden while idle; WORKING in red, QUEUED and LIMIT in gold, OFF muted.
+                if (st != "idle") Chip(st, stInk)
                 IconButton({ repo.assistant("POST", "/new") { _, _ -> pending = null; load() } }, enabled = shown.isNotEmpty() && !busy) {
                     Icon(Icons.Outlined.Add, "New chat", tint = if (shown.isNotEmpty() && !busy) HColors.muted else HColors.faint)
                 }
@@ -500,7 +500,7 @@ fun AssistantScreen(nav: Nav, inTab: Boolean = false) {
                 input, { input = it },
                 Modifier.weight(1f).heightIn(min = 42.dp, max = 160.dp).padding(horizontal = 4.dp, vertical = 10.dp),
                 enabled = enabled,
-                textStyle = TextStyle(color = HColors.fg, fontFamily = Mono, fontSize = 15.sp, lineHeight = 21.sp),
+                textStyle = TextStyle(color = HColors.fg, fontFamily = UiFont, fontSize = 15.sp, lineHeight = 21.sp),
                 cursorBrush = SolidColor(HColors.accent),
                 decorationBox = { inner -> if (input.isEmpty()) T(if (!enabled) "The assistant is off" else if (serverBusy) (if (direct) "Steer the running answer…" else "Queue a message for after this reply…") else "Ask Hourglass…", 15, HColors.faint); inner() },
             )

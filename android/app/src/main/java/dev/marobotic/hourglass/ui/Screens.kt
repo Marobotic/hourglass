@@ -74,6 +74,18 @@ import dev.marobotic.hourglass.core.Occ
 import dev.marobotic.hourglass.core.id
 import dev.marobotic.hourglass.core.ints
 import dev.marobotic.hourglass.core.str
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.Undo
+import androidx.compose.foundation.layout.heightIn
 import org.json.JSONObject
 import java.time.LocalDate
 
@@ -96,8 +108,8 @@ fun NoteRow(n: JSONObject, course: JSONObject? = null, onClick: () -> Unit) {
 
 // ------------------------------------------------------------------ Now
 
-// An overview, not a dashboard: the one thing on or next, the few after it,
-// and one line for the next alarm and any running timer.
+// Round 5 phone: the date over the clock, the hero card (live: the progress line, this class's notes, New note and
+// Mark attended), the running timer and next alarm as two tiles, the rest of today as a timeline, then today's notes.
 @Composable
 fun NowScreen(nav: Nav, version: Int, clock: Long) {
     val repo = nav.repo
@@ -111,93 +123,77 @@ fun NowScreen(nav: Nav, version: Int, clock: Long) {
     }
     val current = window.firstOrNull()
     val later = window.drop(1)
-    // Notes dated today, then the class's: this session's, else the last one's.
-    val todayNotes = remember(version, today, current?.first?.courseId, current?.first?.session) {
-        val all = repo.notes()
-        val out = all.filter { it.str("session_date") == today.toString() }.toMutableList()
-        current?.first?.courseId?.let { cid ->
-            val mine = all.filter { it.str("course_id") == cid && (it.str("session_date") ?: "~") <= current.first.session.toString() }
-            val last = mine.maxOfOrNull { it.optString("session_date") }
-            mine.filter { it.optString("session_date") == last && it !in out }.forEach { out.add(it) }
-        }
-        out.sortedWith(compareByDescending<JSONObject> { it.optInt("pinned") }.thenByDescending { it.optLong("updated_at") }).take(6)
+    // The hero lists this class's notes; today's other notes follow the timeline.
+    val heroNotes = remember(version, current?.first?.courseId, current?.first?.session) {
+        current?.first?.takeIf { it.courseId != null }?.let { b ->
+            val s = dev.marobotic.hourglass.core.Now.sessionNotes(repo.notes(), b)
+            (s.session.map { it to "Today" } + s.pinned.map { it to "Pinned" } + s.last.map { it to "Last class" }).take(3)
+        } ?: emptyList()
+    }
+    val todayNotes = remember(version, today, heroNotes) {
+        val shown = heroNotes.map { it.first.id }.toSet()
+        repo.notes().filter { it.str("session_date") == today.toString() && it.id !in shown }
+            .sortedWith(compareByDescending<JSONObject> { it.optInt("pinned") }.thenByDescending { it.optLong("updated_at") }).take(6)
     }
     val (cs, es) = remember(version) { repo.store.all("courses") to repo.events() }
     val alarm = remember(version, clock / 60_000) {
         repo.alarms().mapNotNull { a -> dev.marobotic.hourglass.core.Alarms.nextRing(a, cs, es, clock, zone, dev.marobotic.hourglass.alarm.RingSync.stoppedAt(repo, a.id))?.let { a to it } }.minByOrNull { it.second }
     }
-    val timer = remember(version) { repo.timers().firstOrNull { it.optString("state") != "idle" } }
-    // REDESIGN §5 Now: the date over the clock, the hero card, today's notes, what's coming, and the time row.
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-        item {
-            Column {
-                T(Dates.long(today), 15, HColors.muted)
-                Spacer(Modifier.height(6.dp))
-                androidx.compose.animation.AnimatedContent(Dates.clock(clock, zone), label = "clock", transitionSpec = {
-                    (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)) + androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(160)) { -it / 3 }) togetherWith androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(80))
-                }) { T(it, 48, bold = true) }
-            }
-        }
-        item { NowHero(nav, current, today, clock) }
-        if (later.isNotEmpty()) item {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Section("Coming up", if (later.size > 1) "${later.size} more" else null)
-                for (b in later) TimelineRow(b.first.copy(endTime = b.endTime, endMs = b.endMs), clock) { nav.sheets.session = b.first }
-            }
-        }
-        if (todayNotes.isNotEmpty() || current?.first?.courseId != null) item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Section(if (current != null && clock >= current.startMs && current.first.courseId != null) "Notes for this session" else "Notes for today", todayNotes.size.takeIf { it > 0 }?.toString())
-                if (todayNotes.isEmpty()) T("Nothing yet. Notes you take in class show up here.", 13, HColors.faint)
-                for (pair in todayNotes.chunked(2)) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (n in pair) {
-                        val c = repo.course(n.str("course_id"))
-                        val tint = c?.let { hex(it.optString("color")) }
-                        Column(
-                            Modifier.weight(1f).background(tint?.copy(alpha = 0.14f) ?: HColors.surface).border(1.dp, tint?.copy(alpha = 0.45f) ?: HColors.border).clickable { nav.openNote(n) }.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            if (n.optString("title").isNotBlank()) T(n.optString("title"), 14, bold = true, maxLines = 1)
-                            if (n.optString("body").isNotBlank()) T(dev.marobotic.hourglass.core.NoteFormat.plainText(n.optString("body")), 13, HColors.fg.copy(alpha = 0.85f), maxLines = 4)
-                            T(listOfNotNull(c?.let { it.optString("name") }, if (n.str("session_date") == today.toString()) "Today" else n.str("session_date")?.let { "Last class · " + Dates.short(java.time.LocalDate.parse(it)) }).joinToString("  ·  "), 11, tint ?: HColors.muted, bold = true, maxLines = 1)
-                        }
-                    }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
-        }
+    val timer = remember(version) { repo.timers().firstOrNull { it.optString("state") == "running" || it.optString("state") == "paused" } }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item { NowClock(today, clock, zone) }
+        item { NowHero(nav, current, heroNotes, today, clock) }
         if (alarm != null || timer != null) item {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                timer?.let { TimerTile(nav, it, clock, Modifier.weight(1f).fillMaxHeight()) }
+                alarm?.let { (a, at) -> AlarmTile(nav, a, at, today, Modifier.weight(1f).fillMaxHeight()) }
+            }
+        }
+        if (later.isNotEmpty()) item {
+            Column {
+                Section("Rest of today", if (later.size > 1) "${later.size} more" else null)
+                Spacer(Modifier.height(8.dp))
+                later.forEachIndexed { i, b -> RestRow(b, clock, first = i == 0, last = i == later.lastIndex) { nav.sheets.session = b.first } }
+            }
+        }
+        if (todayNotes.isNotEmpty()) item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                alarm?.let { (a, at) ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Alarm, null, tint = HColors.muted, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(8.dp))
-                        T(Dates.clock(at, zone) + if (Dates.local(at, zone).toLocalDate() != today) " " + Dates.WEEKDAYS[Dates.iso(Dates.local(at, zone).toLocalDate()) - 1] else "", 14, bold = true)
-                        Spacer(Modifier.width(8.dp)); T(dev.marobotic.hourglass.core.Alarms.displayLabel(a, cs, es), 13, HColors.muted, maxLines = 1)
-                    }
-                }
-                timer?.let { t ->
-                    val remain = repo.timerLeft(t, clock)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Pause, null, tint = HColors.accent, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(8.dp))
-                        T(Dates.countdown(remain) + "  " + t.optString("label"), 14)
-                    }
-                }
+                Section("Notes for today", todayNotes.size.toString())
+                for (n in todayNotes) NoteCard(nav, n, today, lines = 2) { nav.openNote(n) }
+            }
+        }
+    }
+}
+
+// TUESDAY 6 OCTOBER, then the time big with its seconds small beside it.
+@Composable
+private fun NowClock(today: java.time.LocalDate, clock: Long, zone: java.time.ZoneId) {
+    val t = Dates.local(clock, zone)
+    val hm = if (Dates.h24) "%02d:%02d".format(t.hour, t.minute) else "${(t.hour + 11) % 12 + 1}:%02d".format(t.minute)
+    Column {
+        Caps("${today.dayOfWeek.name} ${today.dayOfMonth} ${today.month.name}", HColors.muted, size = 13)
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(hm, color = HColors.fg, fontFamily = UiFont, fontWeight = FontWeight.Bold, fontSize = 64.sp, lineHeight = 68.sp, letterSpacing = (-1).sp, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.padding(bottom = 10.dp)) {
+                if (!Dates.h24) T(if (t.hour < 12) "AM" else "PM", 13, HColors.muted, bold = true)
+                T("%02d".format(t.second), 20, HColors.faint, bold = true, tnum = true)
             }
         }
     }
 }
 
 @Composable
-private fun NowHero(nav: Nav, current: dev.marobotic.hourglass.core.Block?, today: java.time.LocalDate, clock: Long) {
+private fun NowHero(nav: Nav, current: dev.marobotic.hourglass.core.Block?, notes: List<Pair<JSONObject, String>>, today: java.time.LocalDate, clock: Long) {
     val repo = nav.repo
     val block = current?.first
     if (block == null) {
         // Day off: one quiet card, never a big empty hero.
         val noCourses = repo.courses().isEmpty()
         HCard(Modifier.fillMaxWidth()) {
-            Chip("Day off", HColors.muted)
-            Spacer(Modifier.height(10.dp))
-            T(if (noCourses) "Add your classes to get started" else "Nothing on today", 22, bold = true)
+            Row { Chip("Day off", HColors.muted, outline = true) }
+            Spacer(Modifier.height(12.dp))
+            T(if (noCourses) "Add your classes to get started" else "Nothing on today", 24, bold = true)
             Spacer(Modifier.height(4.dp))
             T(if (noCourses) "Hourglass opens the right notes when a class starts." else "Nothing in the next 12 hours.", 14, HColors.muted)
             if (noCourses) { Spacer(Modifier.height(16.dp)); HButton("Add a course", primary = true, icon = Icons.Outlined.Add) { nav.sheets.course = true to null } }
@@ -207,34 +203,175 @@ private fun NowHero(nav: Nav, current: dev.marobotic.hourglass.core.Block?, toda
     val endMs = current.endMs
     val live = clock >= current.startMs && clock < endMs
     val color = hex(block.color)
-    val wash by rememberInfiniteTransition(label = "live").animateFloat(0.09f, 0.03f, infiniteRepeatable(tween(1200, easing = HMotion.Ease), RepeatMode.Reverse), label = "wash")
-    val progress by androidx.compose.animation.core.animateFloatAsState(if (live) ((clock - current.startMs).toFloat() / maxOf(1L, endMs - current.startMs)).coerceIn(0f, 1f) else 0f, HMotion.meter(), label = "progress")
-    Row(Modifier.fillMaxWidth().background(HColors.surface).background(if (live) color.copy(alpha = wash) else Color.Transparent).border(1.dp, HColors.border).height(IntrinsicSize.Min)) {
-        Box(Modifier.width(4.dp).fillMaxHeight().background(color))
-        Column(Modifier.weight(1f)) {
-            Column(Modifier.padding(start = 18.dp, end = 16.dp, top = 18.dp, bottom = 18.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (live) Chip("● Live", HColors.accentInk) else Chip(if (block.date == today) "Next" else "Next · " + Dates.short(block.date), HColors.muted)
-                    Spacer(Modifier.width(6.dp))
-                    Chip(kindLabel(block.kind), HColors.muted)
-                    Grow()
-                    T(if (live) Dates.left((endMs - clock + 59_999) / 60_000).removeSuffix(" left") else Dates.relative((current.startMs - clock + 59_999) / 60_000), 13, if (live) HColors.accentInk else HColors.muted, bold = live)
-                }
-                Spacer(Modifier.height(12.dp))
-                T(block.title, 24, bold = true)
-                Spacer(Modifier.height(4.dp))
-                T(listOfNotNull(Dates.range(current.startTime, current.endTime), block.location, block.teacher?.substringBefore(",")).joinToString(" · "), 14, HColors.muted)
-                if (block.courseId != null) {
-                    Spacer(Modifier.height(16.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val session = dev.marobotic.hourglass.core.Now.sessionNotes(repo.notes(), block).session
-                        // Opens this session's note when there is one, so a tap never makes a second.
-                        HButton(if (session.isNotEmpty()) "Notes for this class" else "Start notes", Modifier.weight(1f), primary = true, icon = Icons.Outlined.EditNote) { nav.sessionNote(block, session) }
-                        HButton("", icon = Icons.Outlined.MoreHoriz) { nav.sheets.session = block }
+    val reduce = reduceMotion()
+    val pulse = if (live && !reduce) rememberInfiniteTransition(label = "live").animateFloat(1f, 0.55f, infiniteRepeatable(tween(1200, easing = HMotion.Ease), RepeatMode.Reverse), label = "pulse").value else 1f
+    val frac = if (live) ((clock - current.startMs).toFloat() / maxOf(1L, endMs - current.startMs)).coerceIn(0f, 1f) else 0f
+    val progress by androidx.compose.animation.core.animateFloatAsState(frac, HMotion.meter(), label = "progress")
+    val shape = RectangleShape
+    Row(
+        Modifier.fillMaxWidth()
+            .background(HColors.surface)
+            .background(if (live) androidx.compose.ui.graphics.Brush.verticalGradient(listOf(HColors.accent.copy(alpha = 0.16f), HColors.accent.copy(alpha = 0.05f))) else androidx.compose.ui.graphics.SolidColor(Color.Transparent))
+            .border(1.dp, if (live) HColors.accent.copy(alpha = 0.45f) else HColors.border, shape).raised()
+            .clickable { nav.sheets.session = block }
+            .height(IntrinsicSize.Min),
+    ) {
+        Box(Modifier.width(3.dp).fillMaxHeight().background(color))
+        Column(Modifier.weight(1f).padding(start = 17.dp, end = 16.dp, top = 18.dp, bottom = 18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (live) Chip("■ Live", HColors.accent.copy(alpha = 0.6f + 0.4f * pulse), solid = true) else Chip(if (block.date == today) "Next" else "Next · " + Dates.short(block.date), HColors.muted, outline = true)
+                Spacer(Modifier.width(6.dp))
+                Chip(kindLabel(block.kind), HColors.muted, outline = true)
+                Grow()
+                if (live) {
+                    val left = Dates.left((endMs - clock + 59_999) / 60_000)
+                    val big = left.removeSuffix(" left").removeSuffix(" min")
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        T(big, 24, bold = true, tnum = true)
+                        Spacer(Modifier.width(4.dp))
+                        T(if (left.endsWith(" min left")) "min left" else "left", 13, HColors.accentInk, modifier = Modifier.padding(bottom = 3.dp))
+                    }
+                } else T(Dates.relative((current.startMs - clock + 59_999) / 60_000), 13, HColors.muted, medium = true)
+            }
+            Spacer(Modifier.height(12.dp))
+            T(block.title, 28, bold = true, maxLines = 2)
+            Spacer(Modifier.height(4.dp))
+            T(listOfNotNull(Dates.range(current.startTime, current.endTime), block.location, block.teacher?.substringBefore(",")).joinToString(" · "), 14, HColors.muted, maxLines = 2)
+            if (live) {
+                Spacer(Modifier.height(18.dp))
+                LiveProgress(progress, Dates.t(current.startTime), Dates.t(current.endTime), Dates.clock(clock, repo.zone), pulse)
+            }
+            if (notes.isNotEmpty()) {
+                Spacer(Modifier.height(14.dp))
+                for ((n, when_) in notes) {
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(if (live) HColors.accent.copy(alpha = 0.18f) else HColors.border))
+                    Row(Modifier.fillMaxWidth().clickable { nav.openNote(n) }.height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Description, null, tint = HColors.muted, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(10.dp))
+                        T(n.optString("title").ifBlank { "Untitled" }, 14, medium = true, maxLines = 1, modifier = Modifier.weight(1f))
+                        Spacer(Modifier.width(8.dp))
+                        T(when_, 12, HColors.faint, maxLines = 1)
                     }
                 }
             }
-            if (live) Box(Modifier.fillMaxWidth().height(3.dp).background(HColors.surface3)) { Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(color)) }
+            if (block.courseId != null) {
+                Spacer(Modifier.height(if (notes.isEmpty()) 18.dp else 8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val session = notes.filter { it.second == "Today" }.map { it.first }
+                    // Opens this session's note when there is one, so a tap never makes a second.
+                    HButton(if (session.isNotEmpty()) "Open note" else "New note", Modifier.weight(1f), primary = true, icon = Icons.Outlined.Edit) { nav.sessionNote(block, session) }
+                    if (live || clock >= current.startMs) {
+                        val marked = block.mark == "attended"
+                        HButton(if (marked) "Attended" else "Mark attended", Modifier.weight(1f), icon = if (marked) Icons.Outlined.Check else Icons.Outlined.PersonOutline) {
+                            repo.setMarks(listOf(block), if (marked) null else "attended")
+                        }
+                    } else HButton("", icon = Icons.Outlined.MoreHoriz) { nav.sheets.session = block }
+                }
+            }
+        }
+    }
+}
+
+// The class so far: a track with a tick every quarter of the class, the filled part in red ending in a hot head with
+// a soft glow, and start · now · end under it.
+@Composable
+private fun LiveProgress(p: Float, start: String, end: String, now: String, pulse: Float) {
+    Column(Modifier.fillMaxWidth()) {
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(16.dp)) {
+            val y = size.height / 2
+            val h = 4.dp.toPx()
+            drawRect(HColors.surface4, Offset(0f, y - h / 2), Size(size.width, h))
+            drawRect(HColors.accent, Offset(0f, y - h / 2), Size(size.width * p, h))
+            for (k in 1..3) drawRect(HColors.bg.copy(alpha = 0.6f), Offset(size.width * k / 4f - 1.dp.toPx() / 2, y - h / 2), Size(1.dp.toPx(), h))
+            val x = (size.width * p).coerceIn(1.dp.toPx(), size.width - 1.dp.toPx())
+            drawCircle(androidx.compose.ui.graphics.Brush.radialGradient(listOf(HColors.glowHot.copy(alpha = 0.55f * pulse), Color.Transparent), center = Offset(x, y), radius = 14.dp.toPx()), radius = 14.dp.toPx(), center = Offset(x, y))
+            drawRect(HColors.glowHot, Offset(x - 1.dp.toPx(), 0f), Size(2.dp.toPx(), size.height))
+        }
+        Spacer(Modifier.height(6.dp))
+        // start · "9:37 now" (following the head, kept clear of the two ends) · end. A plain Layout: the hero
+        // measures its height from its content, which lazy and constraint layouts can't answer.
+        val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.roundToPx() }
+        androidx.compose.ui.layout.Layout(content = {
+            T(start, 12, HColors.faint, tnum = true, maxLines = 1)
+            T(end, 12, HColors.faint, tnum = true, maxLines = 1)
+            T("$now now", 12, HColors.soft, bold = true, tnum = true, maxLines = 1)
+        }, modifier = Modifier.fillMaxWidth()) { ms, c ->
+            val ps = ms.map { it.measure(androidx.compose.ui.unit.Constraints()) }
+            val w = c.maxWidth
+            layout(w, ps.maxOf { it.height }) {
+                ps[0].place(0, 0)
+                ps[1].place(w - ps[1].width, 0)
+                val lo = ps[0].width + gap
+                val hi = w - ps[1].width - gap - ps[2].width
+                if (hi >= lo) ps[2].place((w * p - ps[2].width / 2f).toInt().coerceIn(lo, hi), 0)
+            }
+        }
+    }
+}
+
+// The running timer: a ring that empties as it counts down (tap it to pause or go on), the time and its label.
+@Composable
+private fun TimerTile(nav: Nav, t: JSONObject, clock: Long, modifier: Modifier) {
+    val running = t.optString("state") == "running"
+    val remain = nav.repo.timerLeft(t, clock)
+    val frac = (remain.toFloat() / maxOf(1, t.optInt("duration_s"))).coerceIn(0f, 1f)
+    val shown by androidx.compose.animation.core.animateFloatAsState(frac, androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.LinearEasing), label = "ring")
+    Row(modifier.background(HColors.surface).border(1.dp, HColors.border).raised().clickable { nav.tab = TAB_TIME; nav.timeSub = 2 }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(40.dp).clickable { if (running) nav.repo.pauseTimer(t) else nav.repo.resumeTimer(t) }, contentAlignment = Alignment.Center) {
+            androidx.compose.foundation.Canvas(Modifier.size(36.dp)) {
+                val w = 3.dp.toPx()
+                drawArc(HColors.border2, 0f, 360f, false, topLeft = Offset(w / 2, w / 2), size = Size(size.width - w, size.height - w), style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+                drawArc(if (running) HColors.accent else HColors.muted, -90f, 360f * shown, false, topLeft = Offset(w / 2, w / 2), size = Size(size.width - w, size.height - w), style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+            }
+            Icon(if (running) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (running) "Pause" else "Go on", tint = if (running) HColors.accentInk else HColors.fg, modifier = Modifier.size(16.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            T(Dates.countdown(remain), 20, if (running) HColors.fg else HColors.muted, bold = true, tnum = true, maxLines = 1)
+            T(t.optString("label").ifBlank { "Timer" } + if (!running) " · paused" else "", 13, HColors.muted, maxLines = 1)
+        }
+    }
+}
+
+// The next alarm: a bell, its time and what it is for.
+@Composable
+private fun AlarmTile(nav: Nav, a: JSONObject, at: Long, today: java.time.LocalDate, modifier: Modifier) {
+    val repo = nav.repo
+    val zone = repo.zone
+    val d = Dates.local(at, zone).toLocalDate()
+    val (cs, es) = remember(a) { repo.store.all("courses") to repo.events() }
+    Row(modifier.background(HColors.surface).border(1.dp, HColors.border).raised().clickable { nav.tab = TAB_TIME; nav.timeSub = 0 }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(40.dp).background(HColors.surface3), contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.NotificationsNone, null, tint = HColors.gold, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            T(Dates.clock(at, zone), 20, bold = true, tnum = true, maxLines = 1)
+            T(dev.marobotic.hourglass.core.Alarms.displayLabel(a, cs, es) + if (d != today) " · " + Dates.WEEKDAYS[Dates.iso(d) - 1] else "", 13, HColors.muted, maxLines = 1)
+        }
+    }
+}
+
+// The rest of today: the time, a node in the course colour on a thin line, the title and what it is; the next one
+// says when it starts.
+@Composable
+private fun RestRow(b: dev.marobotic.hourglass.core.Block, clock: Long, first: Boolean, last: Boolean, onClick: () -> Unit) {
+    val o = b.first
+    val color = hex(o.color)
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clickable(onClick = onClick), verticalAlignment = Alignment.Top) {
+        T(Dates.t(b.startTime), 14, bold = true, tnum = true, maxLines = 1, modifier = Modifier.width(72.dp).padding(top = 2.dp))
+        Box(Modifier.width(24.dp).fillMaxHeight()) {
+            if (!last) Box(Modifier.padding(top = 18.dp).width(1.dp).fillMaxHeight().background(HColors.border2).align(Alignment.TopCenter))
+            Box(Modifier.padding(top = 5.dp).size(10.dp).background(color).align(Alignment.TopCenter))
+        }
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f).padding(bottom = 18.dp)) {
+            T(o.title, 16, bold = true, maxLines = 1)
+            T(listOfNotNull(kindLabel(o.kind), o.location?.substringBefore(" · "), o.teacher?.substringBefore(",")).joinToString(" · "), 13, HColors.muted, maxLines = 1)
+            if (first) {
+                Spacer(Modifier.height(2.dp))
+                T("Next · starts " + Dates.relative((b.startMs - clock + 59_999) / 60_000), 13, HColors.tealInk, medium = true, maxLines = 1)
+            }
         }
     }
 }
@@ -366,39 +503,113 @@ fun repeatText(e: JSONObject): String {
 @Composable
 fun TimeScreen(nav: Nav, version: Int, clock: Long) {
     val repo = nav.repo
+    val zone = repo.zone
     val (courses, events) = remember(version) { repo.store.all("courses") to repo.events() }
     val alarms = remember(version, clock / 60_000) {
-        repo.alarms().map { it to dev.marobotic.hourglass.core.Alarms.nextRing(it, courses, events, clock, repo.zone, dev.marobotic.hourglass.alarm.RingSync.stoppedAt(repo, it.id)) }.sortedBy { it.second ?: Long.MAX_VALUE }
+        repo.alarms().map { it to dev.marobotic.hourglass.core.Alarms.nextRing(it, courses, events, clock, zone, dev.marobotic.hourglass.alarm.RingSync.stoppedAt(repo, it.id)) }.sortedBy { it.second ?: Long.MAX_VALUE }
     }
-    Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = ScreenPadding, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (alarms.isEmpty()) item { T("No alarms yet. Tap + to add one, at a time or before a course.", 13, HColors.muted) }
-            items(alarms, key = { it.first.id }) { (a, next) ->
-                val on = a.optInt("enabled") == 1
-                HCard(Modifier.fillMaxWidth().alpha(if (on) 1f else 0.55f), live = "alarm:${a.id}" to a.optLong("updated_at").toString()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        T(a.str("time")?.let { Dates.t(it) } ?: next?.let { Dates.clock(it, repo.zone) } ?: "—", 26, bold = true, modifier = Modifier.weight(1f))
-                        var where by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
-                        // Switching one on: a little burst.
-                        Box(Modifier.onGloballyPositioned { where = it }) { Toggle(on) { repo.setAlarmEnabled(a.id, it); if (it) Motion.burstAt(where) } }
-                        IconButton({ repo.removeAlarm(a.id) }) { Icon(Icons.Outlined.Delete, "Delete", tint = HColors.muted) }
-                    }
-                    T(dev.marobotic.hourglass.core.Alarms.displayLabel(a, courses, events), 14, maxLines = 2)
-                    val days = a.ints("days")
-                    val sub = when {
-                        a.str("lead_course_id") != null || a.str("lead_event_id") != null -> "Rings ${a.optInt("lead_minutes")} min before the lecture"
-                        a.str("date") != null -> "Once, " + Dates.short(a.optString("date"))
-                        days.isEmpty() -> "Every day"
-                        days == listOf(1, 2, 3, 4, 5) -> "Weekdays"
-                        else -> days.joinToString(", ") { Dates.WEEKDAYS[it - 1] }
-                    }
-                    T(sub + (next?.let { "  ·  next " + Dates.short(Dates.local(it, repo.zone).toLocalDate()) } ?: ""), 12, HColors.muted, maxLines = 1)
+    val ringing = alarms.mapNotNull { (a, n) -> if (a.optInt("enabled") == 1 && n != null) a to n else null }
+    val today = Dates.local(clock, zone).toLocalDate()
+    fun dayWord(at: Long): String = Dates.local(at, zone).toLocalDate().let { d -> if (d == today) "Today" else if (d == today.plusDays(1)) "Tomorrow" else Dates.short(d) }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        ringing.firstOrNull()?.let { (a, at) ->
+            item(key = "next") {
+                // The next ring first: big, with what it is and the one after it.
+                val then = ringing.getOrNull(1)
+                Column(
+                    Modifier.fillMaxWidth().background(HColors.surface)
+                        .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(HColors.gold.copy(alpha = 0.07f), Color.Transparent)))
+                        .border(1.dp, HColors.border).raised().padding(20.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) { Caps("Next ring"); Grow(); T(Dates.relative((at - clock + 59_999) / 60_000), 13, HColors.muted) }
+                    Spacer(Modifier.height(8.dp))
+                    Text(Dates.clock(at, zone), color = HColors.fg, fontFamily = UiFont, fontWeight = FontWeight.Bold, fontSize = 56.sp, lineHeight = 60.sp, letterSpacing = (-1).sp, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
+                    Spacer(Modifier.height(8.dp))
+                    T(dev.marobotic.hourglass.core.Alarms.displayLabel(a, courses, events), 16, bold = true, maxLines = 1)
+                    T(dayWord(at) + (then?.let { (b, bt) -> " · then " + dev.marobotic.hourglass.core.Alarms.displayLabel(b, courses, events) + " " + Dates.clock(bt, zone) + (if (Dates.local(bt, zone).toLocalDate() != today) " " + Dates.WEEKDAYS[Dates.iso(Dates.local(bt, zone).toLocalDate()) - 1] else "") } ?: ""), 13, HColors.muted, maxLines = 1)
                 }
             }
-            item { Spacer(Modifier.height(72.dp)) }
         }
-        FloatingActionButton({ nav.sheets.alarm = true }, Modifier.align(Alignment.BottomEnd).padding(18.dp), containerColor = HColors.accent, shape = RectangleShape) {
-            Icon(Icons.Outlined.Alarm, "Add alarm", tint = Color.White)
+        item(key = "head") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { Section("Alarms", if (alarms.isEmpty()) null else "${alarms.size} · ${alarms.count { it.first.optInt("enabled") == 1 }} on") }
+                Spacer(Modifier.width(12.dp))
+                HButton("New", icon = Icons.Outlined.Add, compact = true) { nav.sheets.alarm = true }
+            }
+        }
+        if (alarms.isEmpty()) item { T("No alarms yet. Add one at a time, or before a course.", 14, HColors.muted) }
+        items(alarms, key = { it.first.id }) { (a, next) -> AlarmCard(nav, a, next, clock, courses, events) { dayWord(it) } }
+    }
+}
+
+// One alarm: the time big with its switch, what it is for, when it rings next (or that its next ring is skipped,
+// struck through in gold), the days it rings and Skip once / Undo skip.
+@Composable
+private fun AlarmCard(nav: Nav, a: JSONObject, next: Long?, clock: Long, courses: List<JSONObject>, events: List<JSONObject>, dayWord: (Long) -> String) {
+    val repo = nav.repo
+    val zone = repo.zone
+    val on = a.optInt("enabled") == 1
+    val skipped = if (on) repo.skippedRing(a.id, clock) else null
+    val days = a.ints("days")
+    val lead = a.str("lead_course_id") != null || a.str("lead_event_id") != null
+    val sub = when {
+        lead -> "Rings ${a.optInt("lead_minutes")} min before every session"
+        a.str("date") != null -> "Once, " + Dates.short(a.optString("date"))
+        days.isEmpty() -> "Every day"
+        days == listOf(1, 2, 3, 4, 5) -> "Weekdays"
+        else -> days.joinToString(", ") { Dates.WEEKDAYS[it - 1] }
+    }
+    Column(
+        Modifier.fillMaxWidth().lively("alarm:${a.id}", a.optLong("updated_at").toString() + (skipped ?: 0L))
+            .background(HColors.surface)
+            .let { if (skipped != null) it.background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(HColors.gold.copy(alpha = 0.06f), Color.Transparent))) else it }
+            .border(1.dp, if (skipped != null) HColors.gold.copy(alpha = 0.4f) else HColors.border).raised()
+            .padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(a.str("time")?.let { Dates.t(it) } ?: next?.let { Dates.clock(it, zone) } ?: "—", Modifier.weight(1f).alpha(if (on) 1f else 0.45f),
+                color = HColors.fg, fontFamily = UiFont, fontWeight = FontWeight.Bold, fontSize = 40.sp, lineHeight = 44.sp, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"), maxLines = 1)
+            var where by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+            // Switching one on: a little burst.
+            Box(Modifier.onGloballyPositioned { where = it }) { Toggle(on) { repo.setAlarmEnabled(a.id, it); if (it) Motion.burstAt(where) } }
+            IconButton({ nav.sheets.confirm = Triple("Delete alarm?", "\"${dev.marobotic.hourglass.core.Alarms.displayLabel(a, courses, events)}\" is removed from every device.") { repo.removeAlarm(a.id) } }) {
+                Icon(Icons.Outlined.Delete, "Delete", tint = HColors.faint, modifier = Modifier.size(20.dp))
+            }
+        }
+        Column(Modifier.alpha(if (on) 1f else 0.55f)) {
+            Spacer(Modifier.height(4.dp))
+            T(dev.marobotic.hourglass.core.Alarms.displayLabel(a, courses, events), 16, bold = true, maxLines = 2)
+            T(sub, 13, HColors.muted, maxLines = 1)
+            Spacer(Modifier.height(4.dp))
+            if (skipped != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.SkipNext, null, tint = HColors.gold, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    T("Skipped once · ", 13, HColors.gold, medium = true)
+                    Text(dayWord(skipped) + " " + Dates.clock(skipped, zone), color = HColors.gold, fontFamily = UiFont, fontSize = 13.sp, textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough, maxLines = 1)
+                }
+                if (next != null) T("Rings again " + dayWord(next) + " " + Dates.clock(next, zone), 13, HColors.muted, maxLines = 1)
+            } else if (on && next != null) {
+                T("Next ring " + dayWord(next).let { if (it == "Today" || it == "Tomorrow") it.lowercase() else it } + " · " + Dates.relative((next - clock + 59_999) / 60_000), 13, HColors.tealInk, medium = true, maxLines = 1)
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!lead && a.str("date") == null) {
+                    // The days it rings: the letter, underlined in red when on.
+                    for (d in 1..7) {
+                        val dayOn = days.isEmpty() || d in days
+                        Column(Modifier.width(24.dp).padding(end = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(Modifier.size(20.dp).background(if (dayOn) HColors.surface3 else Color.Transparent), contentAlignment = Alignment.Center) {
+                                T("MTWTFSS"[d - 1].toString(), 12, if (dayOn) HColors.fg else HColors.faint, bold = true)
+                            }
+                            Box(Modifier.width(20.dp).height(2.dp).background(if (dayOn) HColors.accent else Color.Transparent))
+                        }
+                    }
+                }
+                Grow()
+                if (skipped != null) HButton("Undo skip", compact = true, icon = Icons.Outlined.Undo) { repo.unskipAlarm(a.id) }
+                else if (on && next != null) HButton("Skip once", compact = true, icon = Icons.Outlined.SkipNext) { repo.skipAlarm(a.id, next) }
+            }
         }
     }
 }

@@ -239,7 +239,7 @@ private val EaseOut = CubicBezierEasing(0f, 0f, 0.58f, 1f)
  * Only a tap animates; loading a note and unticking show the final state at once.
  */
 @Composable
-private fun TodoBox(done: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun TodoBox(done: Boolean, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     // How far the red has flooded in (0 open, 1 filled) and how much of the tick
     // is drawn (0..1). Both start at their final value: a note never flashes.
     val flood = remember { Animatable(if (done) 1f else 0f) }
@@ -259,7 +259,7 @@ private fun TodoBox(done: Boolean, modifier: Modifier = Modifier, onClick: () ->
         byUser = false
     }
     Box(
-        modifier.size(24.dp).clickable { if (!done) byUser = true; onClick() },
+        modifier.size(24.dp).let { m -> if (onClick == null) m else m.clickable { if (!done) byUser = true; onClick() } },
         contentAlignment = Alignment.Center,
     ) {
         // Clipped to the box's own 5dp corners, so a fill that reaches the edges

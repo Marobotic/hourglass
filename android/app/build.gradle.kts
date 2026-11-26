@@ -25,8 +25,8 @@ android {
         applicationId = "dev.marobotic.hourglass"
         minSdk = 26
         targetSdk = 35
-        versionCode = 35
-        versionName = "0.3.4"
+        versionCode = 36
+        versionName = "0.4.0"
         buildConfigField("String", "SERVER", "\"${local.getProperty("hourglass.server", "https://marobotic.dev/hourglass")}\"")
         // Where the app looks for a newer build (see Updates.kt).
         buildConfigField("String", "UPDATE_FEED", "\"https://marobotic.dev/apps/hourglass/latest.json\"")

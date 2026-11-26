@@ -60,7 +60,7 @@ internal fun ModelSheet(
             }
             BasicTextField(
                 query, { query = it }, Modifier.fillMaxWidth().border(1.dp, HColors.border).background(HColors.bg).padding(horizontal = 12.dp, vertical = 11.dp),
-                singleLine = true, textStyle = TextStyle(color = HColors.fg, fontFamily = Mono, fontSize = 15.sp), cursorBrush = SolidColor(HColors.accent),
+                singleLine = true, textStyle = TextStyle(color = HColors.fg, fontFamily = UiFont, fontSize = 15.sp), cursorBrush = SolidColor(HColors.accent),
                 decorationBox = { inner -> if (query.isEmpty()) T("Search models", 15, HColors.faint); inner() },
             )
             // How hard it thinks, for models that take it (low / medium / high).
