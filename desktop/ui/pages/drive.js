@@ -5,6 +5,7 @@
 // Drag a file or folder onto a folder, a name in the path, or a course to move it there.
 import { h, icon, swap } from '../dom.js';
 import { pickFiles, pickFolder, savePath, copy } from '../native.js';
+import { isImage, isVideo, isAudio, viewable, size, openPreview } from '../preview.js';
 
 const VIEW_KEY = 'hg.driveView', SORT_KEY = 'hg.driveSort';
 
@@ -73,14 +74,6 @@ export default {
     function go(f, c) { folder = f || ''; course = c || ''; first = true; load(); }
 
     // ---- helpers ----
-    const isImage = (f) => /^image\//.test(f.mime || '') && !/svg/.test(f.mime);
-    const isVideo = (f) => /^video\//.test(f.mime || '') || /\.(mp4|mov|mkv|webm|avi|m4v)$/i.test(f.name);
-    const isAudio = (f) => /^audio\//.test(f.mime || '') || /\.(mp3|m4a|wav|ogg|oga|flac|aac|opus)$/i.test(f.name);
-    // WebView2 (Windows) shows PDFs itself; WebKitGTK (Linux) does not.
-    const isPdf = (f) => /Windows/.test(navigator.userAgent) && (/pdf/.test(f.mime || '') || /\.pdf$/i.test(f.name));
-    const isText = (f) => (/^text\//.test(f.mime || '') || /\.(txt|md|csv|log)$/i.test(f.name)) && (f.size || 0) <= 2 * 1048576;
-    // What opens here, in the preview. Nothing else opens: other files are only downloaded (Download…).
-    const viewable = (f) => isImage(f) || isVideo(f) || isAudio(f) || isPdf(f) || isText(f);
     const src = (f, extra = '') => (info ? info.file_base + f.id + '?k=' + info.key + '&v=' + f.updated_at + extra : '');
     const thumb = (f) => (info?.thumb_base ? info.thumb_base + f.id + '?k=' + info.key + '&v=' + f.updated_at : '');
     function typeOf(f, isFolder) {
@@ -91,17 +84,6 @@ export default {
       return ext ? ext.toUpperCase() + ' file' : 'File';
     }
     const fileIcon = (f) => (isImage(f) ? 'image' : isVideo(f) ? 'video' : isAudio(f) ? 'music' : /pdf/.test(f.mime || '') ? 'file-pdf' : /zip|compressed|tar/.test(f.mime || '') ? 'file-zip' : /^text\//.test(f.mime || '') ? 'file-text' : 'file');
-    // One unit family everywhere: bytes as they are, KB to GB with one decimal, TB and up with two.
-    function size(n) {
-      if (n == null) return '';
-      n = Number(n);
-      if (!isFinite(n) || n < 0) return '';
-      if (n < 1024) return Math.round(n) + ' B';
-      const u = ['KB', 'MB', 'GB', 'TB', 'PB'];
-      let i = -1;
-      while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-      return n.toFixed(i >= 3 ? 2 : 1) + ' ' + u[i];
-    }
     function items() {
       const key = sort.by, dir = sort.desc ? -1 : 1;
       const val = (f, isF) => (key === 'size' ? (isF ? f.items || 0 : f.size || 0) : key === 'date' ? f.updated_at || 0 : key === 'type' ? typeOf(f, isF) : f.name.toLowerCase());
@@ -167,6 +149,30 @@ export default {
       for (const x of body.querySelectorAll('.ditem.sel')) x.classList.remove('sel');
       body.querySelector(`.ditem[data-id="${id}"]`)?.classList.add('sel');
     }
+    // Opens a folder, or a file Hourglass can show. Other files never open; they are only downloaded.
+    function openItem(it) {
+      const f = it.row;
+      if (it.table === 'folders') go(f.id, course);
+      else if (viewable(f)) preview(f);
+      else kit.toast(`${f.name} can't be opened here. To get it, choose Download… in its menu.`);
+    }
+    // A double-click is two clicks on the same item, told apart by its id rather than by the element: the list is
+    // drawn again every few seconds, which would swallow a browser dblclick that spans a redraw.
+    let lastClick = { id: '', t: 0 };
+    function clicked(it) {
+      const t = Date.now();
+      if (lastClick.id === it.row.id && t - lastClick.t < 450) { lastClick = { id: '', t: 0 }; openItem(it); return; }
+      lastClick = { id: it.row.id, t };
+      select(it.row.id);
+    }
+    // Enter opens what is selected (on the page, not the element: a redraw takes the focus away).
+    const onEnter = (e) => {
+      if (e.key !== 'Enter' || !selected || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.target.closest?.('input, textarea, select, button, [contenteditable]') || document.querySelector('.preview, .menu') || kit.overlayOpen()) return;
+      const it = items().find((x) => x.row.id === selected);
+      if (it) { e.preventDefault(); openItem(it); }
+    };
+    document.addEventListener('keydown', onEnter);
     const revealFolder = (id) => api.post(`/api/folders/${id}/reveal`, {}, { readOnly: true }).catch((e) => setProblem(e.message));
     const revealPair = (id) => api.post(`/api/syncfolders/${id}/reveal`, {}, { readOnly: true }).catch((e) => setProblem(e.message));
     async function download(f) {
@@ -357,38 +363,8 @@ export default {
       paint();
     }
 
-    // ---- preview: pictures, videos, audio, PDFs and text, with ← → through the folder ----
-    function preview(f) {
-      const media = drive.files.filter(viewable);
-      let at = media.findIndex((x) => x.id === f.id);
-      const stage = h('div', { class: 'pv-stage' });
-      const caption = h('div', { class: 'pv-cap' });
-      const body = (cur) => {
-        if (isImage(cur)) return h('img', { src: src(cur), alt: cur.name });
-        if (isVideo(cur)) return h('video', { src: src(cur), controls: true, autoplay: true });
-        if (isAudio(cur)) return h('div', { class: 'pv-audio' }, icon('music', 'muted'), h('audio', { src: src(cur), controls: true, autoplay: true }));
-        if (isPdf(cur)) return h('iframe', { class: 'pv-doc', src: src(cur), title: cur.name });
-        const pre = h('pre', { class: 'pv-text selectable', text: 'Reading…' });
-        fetch(src(cur)).then((r) => (r.ok ? r.text() : Promise.reject(new Error(`could not read it (${r.status})`))))
-          .then((t) => { pre.textContent = t; }, (e) => { pre.textContent = e.message; });
-        return pre;
-      };
-      const show = () => {
-        const cur = media[at];
-        swap(stage, body(cur));
-        swap(caption, h('b', { class: 'ellipsis', text: cur.name }), h('span', { class: 'muted', text: `${size(cur.size)} · ${at + 1} of ${media.length}` }), h('span', { class: 'grow' }),
-          kit.btn('Download…', () => { close(); download(cur); }, { icon: 'download' }), kit.btn('Close', () => close(), { icon: 'close' }));
-      };
-      const step = (by) => { if (media.length > 1) { at = (at + by + media.length) % media.length; show(); } };
-      const ov = h('div', { class: 'preview', onclick: (e) => { if (e.target === ov || e.target === stage) close(); } },
-        media.length > 1 ? h('button', { class: 'pv-nav left', onclick: () => step(-1) }, icon('left')) : null, stage,
-        media.length > 1 ? h('button', { class: 'pv-nav right', onclick: () => step(1) }, icon('right')) : null, caption);
-      const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } else if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1); };
-      function close() { document.removeEventListener('keydown', onKey, true); ov.remove(); }
-      document.addEventListener('keydown', onKey, true);
-      document.body.append(ov);
-      show();
-    }
+    // ---- preview (preview.js): pictures, videos, audio, PDFs and text, with ← → through the folder ----
+    const preview = (f) => openPreview(drive.files, f, { src, download });
 
     // ---- menus ----
     async function openMenu(it, x, y) {
@@ -586,9 +562,7 @@ export default {
 
     function itemEl(it) {
       const f = it.row, isF = it.table === 'folders';
-      // One click selects, a double-click (or Enter) opens: a folder, or a file Hourglass can show. Other files
-      // never open; they are only downloaded.
-      const open = () => (isF ? go(f.id, course) : viewable(f) ? preview(f) : kit.toast(`${f.name} can't be opened here. To get it, choose Download… in its menu.`));
+      // One click selects, a double-click (or Enter) opens: see clicked() and openItem().
       const synced = isF && isFolderSynced(f.id);
       const shared = !!shares[f.id];
       const marks = [synced ? h('span', { class: 'mark-sync', 'data-tip': 'Synced to a folder on this PC' }, icon('sync')) : null, shared ? h('span', { class: 'mark-share', 'data-tip': 'Shared by link' }, icon('link')) : null];
@@ -607,9 +581,7 @@ export default {
       el.tabIndex = 0;
       el.dataset.id = f.id;
       if (selected === f.id) el.classList.add('sel');
-      el.addEventListener('click', (e) => { if (!e.target.closest('.more')) select(f.id); });
-      el.addEventListener('dblclick', (e) => { if (!e.target.closest('.more')) open(); });
-      el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target === el) { e.preventDefault(); open(); } });
+      el.addEventListener('click', (e) => { if (!e.target.closest('.more')) clicked(it); });
       el.addEventListener('contextmenu', (e) => { e.preventDefault(); select(f.id); openMenu(it, e.clientX, e.clientY); });
       el.addEventListener('pointerdown', (e) => { if (!e.target.closest('.more')) dragStart(e, it); });
       if (isF) { el.dataset.drop = f.id; }
@@ -656,7 +628,7 @@ export default {
     const t3 = setInterval(() => { if (document.visibilityState === 'visible') loadUsage(); }, 60000);
     return {
       update(w) { if (w === 'data') { load(); loadSync(); } else if (w === 'go') go('', ''); },
-      unmount() { clearInterval(t1); clearInterval(t2); clearInterval(t3); dragEnd(); },
+      unmount() { clearInterval(t1); clearInterval(t2); clearInterval(t3); dragEnd(); document.removeEventListener('keydown', onEnter); },
     };
   },
 };

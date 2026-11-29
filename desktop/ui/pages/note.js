@@ -5,7 +5,8 @@ import { h, icon, swap, debounce } from '../dom.js';
 import * as NF from '../noteformat.mjs';
 import { noteCard, todosOf } from './parts.js';
 import { createEditor, FONTS, SIZES } from '../editor.js';
-import { pickFiles, openPath } from '../native.js';
+import { pickFiles, savePath } from '../native.js';
+import { viewable, openPreview } from '../preview.js';
 
 export default {
   mount(root, ctx, note) {
@@ -24,7 +25,7 @@ export default {
 
     const editor = createEditor({
       onChange: () => edited(),
-      onOpenFile: async (id) => { const d = await api.get(`/api/files/${id}/local`).catch(() => null); if (d?.path) openPath(d.path); },
+      onOpenFile: (id) => openAttachment(id),
       fileUrl: (id) => (info ? info.file_base + id + '?k=' + info.key : ''),
       onToggleTodo: () => { clearTimeout(saveTimer); save(); railSoon(); },
     });
@@ -34,6 +35,21 @@ export default {
     titleF.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); editor.focus(false); } });
 
     function load(md) { editor.load(md); loadedMd = editor.markdown(); }
+    // The note's attached Drive files (a picture line counts as a picture whatever its name).
+    const attachments = () => NF.parse(editor.markdown()).filter((l) => l.file?.id).map((l) => ({ ...l.file, mime: l.kind === 'image' ? 'image/*' : '' }));
+    // A double-click on an attachment (in the note or the side rail) opens it in the preview when Hourglass can show
+    // it; nothing opens in another app, any other file is only downloaded.
+    function openAttachment(id) {
+      const all = attachments();
+      const f = all.find((x) => x.id === id) || { id, name: 'This file', mime: '' };
+      if (viewable(f)) openPreview(all, f, { src: (x) => (info ? info.file_base + x.id + '?k=' + info.key : ''), download: saveAttachment });
+      else kit.toast(`${f.name} can't be opened here.`, { action: 'Download…', onAction: () => saveAttachment(f) });
+    }
+    async function saveAttachment(f) {
+      const p = await savePath({ title: `Download ${f.name}`, defaultPath: f.name });
+      if (!p) return;
+      try { await api.post(`/api/files/${f.id}/save`, { path: p }, { readOnly: true }); kit.toast(`Saved ${f.name}`, { kind: 'ok' }); } catch (e) { if (e.status !== 499) kit.toast(e.message); }
+    }
     // The rail follows the text (checklist count, attachments) a moment after typing stops; versions after a save.
     const railSoon = debounce(() => paintRail(), 300);
     const versionsSoon = debounce(() => loadVersions(), 3000);
@@ -272,7 +288,7 @@ export default {
               h('span', { class: 'tnum', text: U.dayOf(v.saved_at) === U.dayOf(state.clock) ? U.clock(v.saved_at) : U.shortDate(U.dayOf(v.saved_at)).slice(0, 10) }),
               h('span', { class: 'grow muted ellipsis', text: v.reason === 'conflict' ? 'From another device' : v.reason === 'restore' ? 'Before a restore' : v.title || 'Untitled' }))))) : null,
         files.length ? h('div', { class: 'card rail-card' }, kit.section('Attached', String(files.length)),
-          h('div', { class: 'stack8' }, files.map((f) => h('button', { class: 'att-file', onclick: async () => { const d = await api.get(`/api/files/${f.id}/local`).catch(() => null); if (d?.path) openPath(d.path); } },
+          h('div', { class: 'stack8' }, files.map((f) => h('button', { class: 'att-file', title: 'Double-click to open', ondblclick: () => openAttachment(f.id) },
             h('span', { class: 'fbox' }, icon(/\.(png|jpe?g|gif|webp|bmp)$/i.test(f.name || '') ? 'image' : 'file')),
             h('span', { class: 'grow' }, h('b', { class: 'ellipsis', text: f.name || 'File' }), h('small', { text: `Drive · ${c ? c.name : 'Note attachments'}` })))))) : null);
     }

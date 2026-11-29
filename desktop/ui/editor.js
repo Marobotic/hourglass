@@ -621,12 +621,14 @@ export function createEditor({ onChange, onOpenFile, fileUrl, onToggleTodo }) {
     ticking(line);
     onToggleTodo?.();
   });
-  root.addEventListener('click', (e) => {
+  // An attachment opens on a double-click only (a single click just puts the caret there).
+  root.addEventListener('dblclick', (e) => {
     const media = e.target.closest?.('.media');
-    if (media?.parentNode === root) {
-      if (media.dataset.id) onOpenFile?.(media.dataset.id);
-      else if (safeUrl(media.dataset.url)) window.open(media.dataset.url);
-    }
+    if (media?.parentNode !== root) return;
+    if (media.dataset.id) onOpenFile?.(media.dataset.id);
+    else if (safeUrl(media.dataset.url)) window.open(media.dataset.url);
+  });
+  root.addEventListener('click', (e) => {
     const a = e.target.closest?.('a[href]');
     if (a && (e.ctrlKey || e.metaKey || !root.isContentEditable)) e.preventDefault();
   });
