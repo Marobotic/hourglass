@@ -14,7 +14,7 @@ import { pageHead } from './head.js';
 const TAURI = globalThis.__TAURI__;
 const invoke = (cmd, args) => TAURI?.core?.invoke(cmd, args);
 // The window's own version (package.json, set by build.mjs); the service may be older or newer.
-const VERSION = globalThis.HOURGLASS_VERSION || '0.4.0';
+const VERSION = globalThis.HOURGLASS_VERSION || '0.4.1';
 
 // ---- shared state -------------------------------------------------------------------------------------
 const listeners = new Map(); // event -> Set(fn); events: tick, state, data, page

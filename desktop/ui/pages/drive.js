@@ -1,9 +1,10 @@
 // Drive: files on the server, in folders; every course has its own folder (DrivePage.qml). Upload with the button or
-// by dropping files on the window. Click a file to open it with its app (pictures and videos preview); right-click
-// for more. Nothing downloads until it's opened; opened files are watched and uploaded again when saved.
+// by dropping files on the window. One click selects; a double-click (or Enter) opens a folder, or shows a picture,
+// video, song, PDF or text file right here. Nothing opens in another app: other files are only downloaded (Download…
+// in the right-click or ⋯ menu), and the download shows in the transfer panel with the uploads.
 // Drag a file or folder onto a folder, a name in the path, or a course to move it there.
 import { h, icon, swap } from '../dom.js';
-import { pickFiles, pickFolder, savePath, copy, openPath } from '../native.js';
+import { pickFiles, pickFolder, savePath, copy } from '../native.js';
 
 const VIEW_KEY = 'hg.driveView', SORT_KEY = 'hg.driveSort';
 
@@ -19,6 +20,7 @@ export default {
     let sort = JSON.parse(localStorage.getItem(SORT_KEY) || '{"by":"name","desc":false}');
     let problem = '';
     let first = true;
+    let selected = ''; // the file or folder picked with one click
 
     const crumbs = h('div', { class: 'crumbs' });
     const viewSeg = kit.seg([{ value: 'icons', icon: 'grid', title: 'Icons' }, { value: 'details', icon: 'list', title: 'Details' }, { value: 'gallery', icon: 'gallery', title: 'Gallery' }], view, (v) => { view = v; localStorage.setItem(VIEW_KEY, v); render(); }, { cls: 'icon-seg' });
@@ -73,7 +75,12 @@ export default {
     // ---- helpers ----
     const isImage = (f) => /^image\//.test(f.mime || '') && !/svg/.test(f.mime);
     const isVideo = (f) => /^video\//.test(f.mime || '') || /\.(mp4|mov|mkv|webm|avi|m4v)$/i.test(f.name);
-    const isAudio = (f) => /^audio\//.test(f.mime || '');
+    const isAudio = (f) => /^audio\//.test(f.mime || '') || /\.(mp3|m4a|wav|ogg|oga|flac|aac|opus)$/i.test(f.name);
+    // WebView2 (Windows) shows PDFs itself; WebKitGTK (Linux) does not.
+    const isPdf = (f) => /Windows/.test(navigator.userAgent) && (/pdf/.test(f.mime || '') || /\.pdf$/i.test(f.name));
+    const isText = (f) => (/^text\//.test(f.mime || '') || /\.(txt|md|csv|log)$/i.test(f.name)) && (f.size || 0) <= 2 * 1048576;
+    // What opens here, in the preview. Nothing else opens: other files are only downloaded (Download…).
+    const viewable = (f) => isImage(f) || isVideo(f) || isAudio(f) || isPdf(f) || isText(f);
     const src = (f, extra = '') => (info ? info.file_base + f.id + '?k=' + info.key + '&v=' + f.updated_at + extra : '');
     const thumb = (f) => (info?.thumb_base ? info.thumb_base + f.id + '?k=' + info.key + '&v=' + f.updated_at : '');
     function typeOf(f, isFolder) {
@@ -155,18 +162,18 @@ export default {
       loadUsage();
     }
     async function uploadPick() { upload(await pickFiles({ title: 'Upload files', multiple: true })); }
-    async function openFile(f) {
-      kit.toast(`Opening ${f.name}…`);
-      try { const d = await api.get(`/api/files/${f.id}/local`, { quiet: true }); if (d?.path) openPath(d.path); } catch (e) { setProblem(e.message); }
+    function select(id) {
+      selected = id;
+      for (const x of body.querySelectorAll('.ditem.sel')) x.classList.remove('sel');
+      body.querySelector(`.ditem[data-id="${id}"]`)?.classList.add('sel');
     }
-    const reveal = (f) => api.post(`/api/files/${f.id}/reveal`, {}, { readOnly: true }).catch((e) => setProblem(e.message));
     const revealFolder = (id) => api.post(`/api/folders/${id}/reveal`, {}, { readOnly: true }).catch((e) => setProblem(e.message));
     const revealPair = (id) => api.post(`/api/syncfolders/${id}/reveal`, {}, { readOnly: true }).catch((e) => setProblem(e.message));
     async function download(f) {
       const p = await savePath({ title: `Download ${f.name}`, defaultPath: f.name });
       if (!p) return;
-      kit.toast(`Downloading ${f.name}…`);
-      try { await api.post(`/api/files/${f.id}/save`, { path: p }, { readOnly: true }); kit.toast(`Saved ${f.name}`, { kind: 'ok' }); } catch (e) { setProblem(e.message); }
+      // The transfer panel shows it coming down; a cancel there (499) is not a problem.
+      try { await api.post(`/api/files/${f.id}/save`, { path: p }, { readOnly: true }); kit.toast(`Saved ${f.name}`, { kind: 'ok' }); } catch (e) { if (e.status !== 499) setProblem(e.message); }
     }
     const setCourse = (f, cid) => api.action('move_file', { file_id: f.id, course: cid }).then(load);
     // A file or folder into a folder (a course's folder takes it into the course too), or with folderId '' to the
@@ -350,17 +357,27 @@ export default {
       paint();
     }
 
-    // ---- preview: pictures and videos, with ← → through the folder ----
+    // ---- preview: pictures, videos, audio, PDFs and text, with ← → through the folder ----
     function preview(f) {
-      const media = drive.files.filter((x) => isImage(x) || isVideo(x));
+      const media = drive.files.filter(viewable);
       let at = media.findIndex((x) => x.id === f.id);
       const stage = h('div', { class: 'pv-stage' });
       const caption = h('div', { class: 'pv-cap' });
+      const body = (cur) => {
+        if (isImage(cur)) return h('img', { src: src(cur), alt: cur.name });
+        if (isVideo(cur)) return h('video', { src: src(cur), controls: true, autoplay: true });
+        if (isAudio(cur)) return h('div', { class: 'pv-audio' }, icon('music', 'muted'), h('audio', { src: src(cur), controls: true, autoplay: true }));
+        if (isPdf(cur)) return h('iframe', { class: 'pv-doc', src: src(cur), title: cur.name });
+        const pre = h('pre', { class: 'pv-text selectable', text: 'Reading…' });
+        fetch(src(cur)).then((r) => (r.ok ? r.text() : Promise.reject(new Error(`could not read it (${r.status})`))))
+          .then((t) => { pre.textContent = t; }, (e) => { pre.textContent = e.message; });
+        return pre;
+      };
       const show = () => {
         const cur = media[at];
-        swap(stage, isVideo(cur) ? h('video', { src: src(cur), controls: true, autoplay: true }) : h('img', { src: src(cur), alt: cur.name }));
+        swap(stage, body(cur));
         swap(caption, h('b', { class: 'ellipsis', text: cur.name }), h('span', { class: 'muted', text: `${size(cur.size)} · ${at + 1} of ${media.length}` }), h('span', { class: 'grow' }),
-          kit.btn('Open in its app', () => { close(); openFile(cur); }, { icon: 'folder-open' }), kit.btn('Close', () => close(), { icon: 'close' }));
+          kit.btn('Download…', () => { close(); download(cur); }, { icon: 'download' }), kit.btn('Close', () => close(), { icon: 'close' }));
       };
       const step = (by) => { if (media.length > 1) { at = (at + by + media.length) % media.length; show(); } };
       const ov = h('div', { class: 'preview', onclick: (e) => { if (e.target === ov || e.target === stage) close(); } },
@@ -393,12 +410,9 @@ export default {
           { key: 'delete', label: 'Delete folder', danger: true },
         ];
       } else {
-        const media = isImage(f) || isVideo(f);
         items = [
-          { key: 'open', label: 'Open', icon: 'external' },
-          media ? { key: 'preview', label: 'Preview', icon: 'eye' } : null,
+          viewable(f) ? { key: 'preview', label: 'Open', icon: 'eye' } : null,
           { key: 'download', label: 'Download…', icon: 'download' },
-          { key: 'reveal', label: 'Show in folder', icon: 'folder-open' },
           { key: 'share', label: shares[f.id] ? 'Shared · link…' : 'Share…', icon: 'link' },
           { key: 'versions', label: 'Versions…', icon: 'history' },
           { separator: true },
@@ -412,10 +426,9 @@ export default {
       const key = await kit.menu(x, y, f.name, items);
       if (!key) return;
       const c = courseFor(it), lc = c ? localCopyFor(c.id) : null;
-      if (key === 'open') it.table === 'folders' ? go(f.id, course) : openFile(f);
+      if (key === 'open') go(f.id, course);
       else if (key === 'preview') preview(f);
       else if (key === 'download') download(f);
-      else if (key === 'reveal') reveal(f);
       else if (key === 'reveal-folder') revealFolder(f.id);
       else if (key === 'share') shareSheet(it);
       else if (key === 'versions') versionsSheet(f);
@@ -573,8 +586,9 @@ export default {
 
     function itemEl(it) {
       const f = it.row, isF = it.table === 'folders';
-      const media = !isF && (isImage(f) || isVideo(f));
-      const click = () => (isF ? go(f.id, course) : media ? preview(f) : openFile(f));
+      // One click selects, a double-click (or Enter) opens: a folder, or a file Hourglass can show. Other files
+      // never open; they are only downloaded.
+      const open = () => (isF ? go(f.id, course) : viewable(f) ? preview(f) : kit.toast(`${f.name} can't be opened here. To get it, choose Download… in its menu.`));
       const synced = isF && isFolderSynced(f.id);
       const shared = !!shares[f.id];
       const marks = [synced ? h('span', { class: 'mark-sync', 'data-tip': 'Synced to a folder on this PC' }, icon('sync')) : null, shared ? h('span', { class: 'mark-share', 'data-tip': 'Shared by link' }, icon('link')) : null];
@@ -590,8 +604,13 @@ export default {
         el = h('div', { class: `dgal ${isF ? 'is-folder' : ''}` }, isF ? null : h('div', { class: 'gpic' }, visual), h('div', { class: 'row gcap' }, isF ? visual : null, h('span', { class: 'ellipsis grow', text: f.name }), ...marks, more));
       }
       el.classList.add('ditem');
-      el.addEventListener('click', click);
-      el.addEventListener('contextmenu', (e) => { e.preventDefault(); openMenu(it, e.clientX, e.clientY); });
+      el.tabIndex = 0;
+      el.dataset.id = f.id;
+      if (selected === f.id) el.classList.add('sel');
+      el.addEventListener('click', (e) => { if (!e.target.closest('.more')) select(f.id); });
+      el.addEventListener('dblclick', (e) => { if (!e.target.closest('.more')) open(); });
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target === el) { e.preventDefault(); open(); } });
+      el.addEventListener('contextmenu', (e) => { e.preventDefault(); select(f.id); openMenu(it, e.clientX, e.clientY); });
       el.addEventListener('pointerdown', (e) => { if (!e.target.closest('.more')) dragStart(e, it); });
       if (isF) { el.dataset.drop = f.id; }
       return el;
@@ -620,7 +639,7 @@ export default {
             ? h('div', { class: `dlist v-${view} ${first ? 'stagger' : ''}` },
               view === 'details' ? list.map(itemEl) : [folders.length ? h('div', { class: `dgrid v-${view}` }, folders.map(itemEl)) : null, files.length ? h('div', { class: `dgrid v-${view}` }, files.map(itemEl)) : null])
             : null) : null,
-        list.length ? h('small', { class: 'faint drive-tip', text: 'Click a picture or video to preview it, anything else opens in its app. Edits you save there are uploaded again by themselves.' }) : null);
+        list.length ? h('small', { class: 'faint drive-tip', text: 'Double-click a picture, video, song, PDF or text file to open it here. Anything else: Download… in its menu.' }) : null);
       first = false;
     }
 

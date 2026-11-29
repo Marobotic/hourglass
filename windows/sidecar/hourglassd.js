@@ -951,11 +951,12 @@ async function serveFile(req, res, url) {
 // Uploads going out and just done, for the window's upload panel (like Google
 // Drive's): name, size, bytes sent, speed. Finished ones stay until cleared or
 // for ten minutes.
-const uploads = new Map(); // id -> { id, name, size, sent, speed, state, error, at, ctrl, samples }
-const uploadView = (u) => ({ id: u.id, name: u.name, size: u.size, sent: u.sent, speed: u.speed, state: u.state, error: u.error || null });
-function startUpload(name, size) {
+// Downloads (Download… of a file or an old version) are in the same list with dir "down".
+const uploads = new Map(); // id -> { id, dir, name, size, sent, speed, state, error, at, ctrl, samples }
+const uploadView = (u) => ({ id: u.id, dir: u.dir, name: u.name, size: u.size, sent: u.sent, speed: u.speed, state: u.state, error: u.error || null });
+function startUpload(name, size, dir = "up") {
   for (const [k, u] of uploads) if (u.state !== "sending" && Date.now() - u.at > 600000) uploads.delete(k);
-  const u = { id: randomBytes(6).toString("hex"), name, size, sent: 0, speed: 0, state: "sending", error: null, at: Date.now(), ctrl: new AbortController(), samples: [[Date.now(), 0]] };
+  const u = { id: randomBytes(6).toString("hex"), dir, name, size, sent: 0, speed: 0, state: "sending", error: null, at: Date.now(), ctrl: new AbortController(), samples: [[Date.now(), 0]] };
   uploads.set(u.id, u);
   return u;
 }
@@ -980,6 +981,33 @@ function endUpload(u, error) {
   u.error = error || null;
   u.speed = 0;
   u.at = Date.now();
+}
+
+// One Drive file (or an old version of one) down from the server to `to`, shown in the transfer panel while it
+// comes, with its progress and a Cancel. Written as <to>.part first. Throws an error with .status (499: cancelled).
+async function receiveFile(name, size, rawUrl, to) {
+  const { token } = config();
+  const d = startUpload(name, Number(size) || 0, "down");
+  const tmp = to + ".part";
+  try {
+    const r = await fetch(rawUrl, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.any([AbortSignal.timeout(3600000), d.ctrl.signal]) });
+    if (!r.ok) throw Object.assign(new Error(`Could not download it (${r.status}).`), { status: 502 });
+    d.size = Number(r.headers.get("content-length")) || d.size;
+    await pipeline(Readable.fromWeb(r.body), counting(d), createWriteStream(tmp));
+    renameSync(tmp, to);
+    endUpload(d);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    const cancelled = d.ctrl.signal.aborted;
+    endUpload(d, cancelled ? "Cancelled" : e.status ? e.message : "The download stopped: the connection to the server dropped.");
+    throw Object.assign(new Error(cancelled ? `${name}: download cancelled` : d.error), { status: cancelled ? 499 : e.status || 503 });
+  }
+}
+// A download that needed no network (this computer's copy was current): one finished row in the panel.
+function receivedLocally(name, size) {
+  const d = startUpload(name, size, "down");
+  d.sent = size;
+  endUpload(d);
 }
 
 // One file to the Drive (into folder, or course; note: the note it's in), shown in the
@@ -1121,12 +1149,13 @@ async function driveRoutes(req, res, url, path) {
       const b = await readBody(req);
       const to = decodeURIComponent(String(b.path || "").replace(/^file:\/\/\/?/, WIN ? "" : "/"));
       if (!to || !existsSync(dirname(to))) return json(res, 400, { error: "Choose a folder that exists." }), true;
-      const { server, token } = config();
+      const { server } = config();
       if (!server) return json(res, 401, { error: "Sign in to download files." }), true;
-      const r = await fetch(`${server}/api/files/${id}/versions/${vid}/raw`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(3600000) });
-      if (!r.ok) return json(res, 502, { error: `Could not download it (${r.status}).` }), true;
-      await pipeline(Readable.fromWeb(r.body), createWriteStream(to + ".part"));
-      renameSync(to + ".part", to);
+      try {
+        await receiveFile(to.split(/[\\/]/).pop(), 0, `${server}/api/files/${id}/versions/${vid}/raw`, to);
+      } catch (e) {
+        return json(res, e.status || 502, { error: e.message }), true;
+      }
       return json(res, 200, { path: to }), true;
     }
   }
@@ -1143,19 +1172,15 @@ async function driveRoutes(req, res, url, path) {
     const have = index[row.id];
     if (have && existsSync(have.path) && have.updated_at >= row.updated_at) {
       copyFileSync(have.path, to);
+      receivedLocally(row.name, statSync(to).size);
       return json(res, 200, { path: to }), true;
     }
-    const { server, token } = config();
+    const { server } = config();
     if (!server) return json(res, 401, { error: "Sign in to download files." }), true;
-    const r = await fetch(`${server}/api/files/${row.id}/raw`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(3600000) });
-    if (!r.ok) return json(res, 502, { error: `Could not download it (${r.status}).` }), true;
-    const tmp = to + ".part";
     try {
-      await pipeline(Readable.fromWeb(r.body), createWriteStream(tmp));
-      renameSync(tmp, to);
+      await receiveFile(row.name, row.size, `${server}/api/files/${row.id}/raw`, to);
     } catch (e) {
-      rmSync(tmp, { force: true });
-      throw e;
+      return json(res, e.status || 502, { error: e.message }), true;
     }
     return json(res, 200, { path: to }), true;
   }

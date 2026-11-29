@@ -44,6 +44,10 @@
 .drow.ditem:hover { background: var(--surface); }
 .ditem .more { opacity: 0; transition: opacity var(--quick) var(--ease); }
 .ditem:hover .more { opacity: 1; }
+/* One click selects (a double-click opens). */
+.ditem:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.drow.ditem.sel, .dicon.ditem.sel, .dgal.ditem.sel { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); border-color: var(--accent); }
+.ditem.sel .more { opacity: 1; }
 .fi { width: 28px; height: 28px; flex: none; display: grid; place-items: center; color: var(--muted); font-size: 14px; }
 .fi.folder-ic { color: var(--gold); }
 img.fi.thumb { object-fit: cover; border: 1px solid var(--border); }
@@ -87,13 +91,17 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .preview { position: fixed; inset: 0; z-index: 90; display: grid; grid-template-rows: 1fr auto; background: rgb(0 0 0 / .88); animation: fade-in 160ms var(--ease) both; }
 .pv-stage { display: grid; place-items: center; padding: 32px 80px 12px; min-height: 0; }
 .pv-stage img, .pv-stage video { max-width: 100%; max-height: 100%; border: 1px solid var(--border); animation: sheet-in 220ms var(--ease) both; }
+.pv-audio { display: grid; justify-items: center; gap: 18px; padding: 32px 40px; background: var(--surface); border: 1px solid var(--border); font-size: 48px; }
+.pv-audio audio { width: min(520px, 70vw); }
+.pv-doc { width: min(1100px, 100%); height: 100%; border: 1px solid var(--border); background: #fff; }
+.pv-text { width: min(1000px, 100%); height: 100%; margin: 0; overflow: auto; padding: 20px 24px; background: var(--surface); border: 1px solid var(--border); color: var(--fg); font: 14px/1.55 var(--ui); white-space: pre-wrap; overflow-wrap: anywhere; justify-self: stretch; }
 .pv-cap { display: flex; align-items: center; gap: 12px; padding: 14px 24px; background: var(--surface); border-top: 1px solid var(--border); min-width: 0; }
 .pv-nav { position: fixed; top: 50%; width: 44px; height: 64px; transform: translateY(-50%); border: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 80%, transparent); color: var(--fg); font-size: 18px; cursor: pointer; z-index: 2; }
 .pv-nav:hover { background: var(--surface2); }
 .pv-nav.left { left: 16px; }
 .pv-nav.right { right: 16px; }
 
-/* ---- upload panel ---- */
+/* ---- transfer panel (uploads and downloads) ---- */
 .uploads { position: fixed; right: 20px; bottom: 20px; z-index: 76; width: 360px; max-height: 50vh; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow); animation: toast-in 220ms var(--ease) both; }
 .up-head { display: flex; align-items: center; gap: 8px; padding: 10px 8px 10px 14px; border-bottom: 1px solid var(--border); font-size: 13px; }
 .up-wait { padding: 8px 14px 0; font-size: 12px; }
