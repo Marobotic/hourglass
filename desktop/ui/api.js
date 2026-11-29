@@ -1,7 +1,8 @@
 // Talks to the local service (hourglassd). Every call is a promise; errors also go to the error listeners so the
 // window can toast them instead of failing silently. A port of the Qt window's Api.qml.
 
-const listeners = { error: new Set(), changed: new Set() };
+// transfer: an upload or a Drive download started or ended (the transfer panel opens on it, however quick it is).
+const listeners = { error: new Set(), changed: new Set(), transfer: new Set() };
 
 export const api = {
   base: 'http://127.0.0.1:8931',
@@ -22,7 +23,12 @@ export const api = {
     const download = method === 'POST' && /^\/api\/files\/[0-9a-f-]{36}\/(versions\/[0-9a-f-]{36}\/)?save$/.test(path);
     if (upload) this.uploading++;
     if (download) this.downloading++;
-    try { return await this.send(method, path, body, { readOnly, quiet, signal, raw }); } finally { if (upload) this.uploading--; if (download) this.downloading--; }
+    if (upload || download) this.emit('transfer', 'start');
+    try { return await this.send(method, path, body, { readOnly, quiet, signal, raw }); } finally {
+      if (upload) this.uploading--;
+      if (download) this.downloading--;
+      if (upload || download) this.emit('transfer', 'end');
+    }
   },
   async send(method, path, body, { readOnly, quiet, signal, raw }) {
     let res;

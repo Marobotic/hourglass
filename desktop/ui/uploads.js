@@ -71,8 +71,8 @@ export function startUploadPanel() {
       })));
   }
 
-  // Any upload or download starting (api.uploading / api.downloading goes up) opens the panel.
-  let last = 0;
-  setInterval(() => { const n = inFlight(); if (n !== last) { last = n; if (n > 0) poll(); } }, 300);
+  // Any upload or download opens the panel, even one done before a poll could see it in flight (a Download… of a
+  // file this PC already has is a copy, over in milliseconds); its end reads the list once more for the last state.
+  api.on('transfer', () => { open = true; poll(); });
   return { poll };
 }
