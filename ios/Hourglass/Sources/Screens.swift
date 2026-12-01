@@ -1021,6 +1021,37 @@ private struct NextRing: View {
     }
 }
 
+// The alarm's skip rules ("Skips today · Until 31 Jan") with × on each skip still to come.
+private struct AlarmRulesRow: View {
+    @EnvironmentObject var store: Store
+    let a: Alarm
+    let today: String
+    var body: some View {
+        if let line = SkipRules.line(a.skips, a.until, today: today) {
+            let skips: [SkipRange] = a.skips ?? []
+            HStack(spacing: 6) {
+                T(line, 13, H.gold, lines: 1)
+                ForEach(Array(skips.indices), id: .self) { i in
+                    if (skips[i].to.isEmpty ? skips[i].from : skips[i].to) >= today {
+                        removeButton(i, skips)
+                    }
+                }
+            }
+            .padding(.top, 4)
+        }
+    }
+    private func removeButton(_ i: Int, _ skips: [SkipRange]) -> some View {
+        Button {
+            var s = skips
+            s.remove(at: i)
+            store.setRules(a, skips: s, until: a.until)
+        } label: {
+            Image(systemName: "xmark").font(.system(size: 11, weight: .medium)).foregroundStyle(H.muted).frame(width: 28, height: 28).contentShape(Rectangle())
+        }
+        .accessibilityLabel("Remove skip " + SkipRules.label(skips[i], today))
+    }
+}
+
 private struct AlarmCard: View {
     @EnvironmentObject var store: Store
     let a: Alarm
@@ -1041,20 +1072,7 @@ private struct AlarmCard: View {
             }
             T(Alarms.displayLabel(a, store.db.courses, store.db.events), 16, bold: true, lines: 1).padding(.top, 8)
             T(alarmRepeat(a, store), 13, H.muted, lines: 1).padding(.top, 4)
-            if let line = SkipRules.line(a.skips, a.until, today: Dates.dayOf(clock)) {
-                HStack(spacing: 6) {
-                    T(line, 13, H.gold, lines: 1)
-                    ForEach(Array((a.skips ?? []).enumerated()), id: .offset) { i, r in
-                        if (r.to.isEmpty ? r.from : r.to) >= Dates.dayOf(clock) {
-                            Button { var s = a.skips ?? []; s.remove(at: i); store.setRules(a, skips: s, until: a.until) } label: {
-                                Image(systemName: "xmark").font(.system(size: 11, weight: .medium)).foregroundStyle(H.muted).frame(width: 28, height: 28).contentShape(Rectangle())
-                            }
-                            .accessibilityLabel("Remove skip " + SkipRules.label(r, Dates.dayOf(clock)))
-                        }
-                    }
-                }
-                .padding(.top, 4)
-            }
+            AlarmRulesRow(a: a, today: Dates.dayOf(clock))
             if let s = skipped {
                 HStack(spacing: 6) {
                     Image(systemName: "forward.end").font(.system(size: 13)).foregroundStyle(H.gold)
