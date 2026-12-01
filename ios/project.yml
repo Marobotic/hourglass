@@ -51,6 +51,8 @@ targets:
         UIAppFonts:
           - JetBrainsMono-Regular.ttf
           - JetBrainsMono-Bold.ttf
+          - NotoSans-Regular.ttf
+          - NotoSans-Bold.ttf
           - Inter-Regular.ttf
           - Inter-Bold.ttf
           - Lora-Regular.ttf

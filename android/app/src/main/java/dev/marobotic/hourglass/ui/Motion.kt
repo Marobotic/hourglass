@@ -1,6 +1,7 @@
 package dev.marobotic.hourglass.ui
 
 import android.os.SystemClock
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
@@ -29,6 +30,68 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.random.Random
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import android.provider.Settings
+
+val LocalMotionEnabled = staticCompositionLocalOf { true }
+
+@Composable
+fun MotionSettings(content: @Composable () -> Unit) {
+    val resolver = LocalContext.current.contentResolver
+    fun enabled() = Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+    var enabled by remember { mutableStateOf(enabled()) }
+    DisposableEffect(resolver) {
+        val observer = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) { enabled = enabled() }
+        }
+        resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, observer)
+        onDispose { resolver.unregisterContentObserver(observer) }
+    }
+    CompositionLocalProvider(LocalMotionEnabled provides enabled, content = content)
+}
+
+object HMotion {
+    val ease = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f)
+    val spring = androidx.compose.animation.core.CubicBezierEasing(0.34f, 1.4f, 0.64f, 1f)
+    const val page = 260
+    const val row = 220
+    const val chat = 280
+    const val indicator = 240
+}
+
+@Composable
+fun Modifier.pressMotion(): Modifier {
+    if (!LocalMotionEnabled.current) return this
+    var pressed by remember { mutableStateOf(false) }
+    val scale by androidx.compose.animation.core.animateFloatAsState(if (pressed) 0.975f else 1f, tween(80, easing = HMotion.ease), label = "press")
+    return graphicsLayer { scaleX = scale; scaleY = scale }.pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            pressed = true
+            try { waitForUpOrCancellation() } finally { pressed = false }
+        }
+    }
+}
+
+@Composable
+fun RollingNumber(text: String, size: Int, color: androidx.compose.ui.graphics.Color = HColors.fg, modifier: Modifier = Modifier) {
+    val motion = LocalMotionEnabled.current
+    androidx.compose.animation.AnimatedContent(text, modifier, transitionSpec = {
+        (androidx.compose.animation.fadeIn(tween(if (motion) 160 else 0)) + androidx.compose.animation.slideInVertically(tween(if (motion) 160 else 0)) { it / 4 })
+            .togetherWith(androidx.compose.animation.fadeOut(tween(if (motion) 160 else 0)) + androidx.compose.animation.slideOutVertically(tween(if (motion) 160 else 0)) { -it / 4 })
+    }, label = "number") { T(it, size, color, bold = true) }
+}
+
 
 // The app's motion, in one place (the same feel as the desktop and Tasks):
 // what has been on screen before, so cards pop in only the first time they
@@ -83,6 +146,7 @@ fun Modifier.lively(key: String, sig: String): Modifier = this.then(LivelyModifi
 
 @Composable
 private fun LivelyModifier(key: String, sig: String): Modifier {
+    if (!LocalMotionEnabled.current) return Modifier
     // Never seen: starts hidden and small, so it never flashes before popping in.
     val fresh = remember(key) { !Motion.known(key) }
     val scale = remember(key) { Animatable(if (fresh) 0.9f else 1f) }
@@ -124,6 +188,7 @@ private fun LivelyModifier(key: String, sig: String): Modifier {
 // Over the whole app: sand-coloured pixels that fly up and fall, from each burst.
 @Composable
 fun BurstLayer() {
+    if (!LocalMotionEnabled.current) return
     val now = remember { mutableLongStateOf(SystemClock.uptimeMillis()) }
     LaunchedEffect(Motion.bursts.size) {
         while (Motion.bursts.isNotEmpty()) {

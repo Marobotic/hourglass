@@ -28,6 +28,7 @@ final class RunStyle: NSObject {
 
 enum NoteFonts {
     private static let names: [String: (String, String)] = [
+        "Noto Sans": ("NotoSans-Regular", "NotoSans-Bold"),
         "Inter": ("Inter-Regular", "Inter-Bold"),
         "Lora": ("Lora-Regular", "Lora-Bold"),
         "JetBrains Mono": ("JetBrainsMono-Regular", "JetBrainsMono-Bold"),
