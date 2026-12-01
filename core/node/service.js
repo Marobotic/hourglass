@@ -1,12 +1,12 @@
 // Domain operations behind REST, MCP and the Linux app. Arguments are the
 // friendly shapes an AI would send: course names instead of ids, weekday
 // names, "HH:MM" times.
-import { MONTHS, WEEKDAYS, addDays, formatTime, isDate, localParts, parseTime, shortLabel, systemZone, weekStart } from "../dates.js";
-import { expand } from "../recurrence.js";
+import { MONTHS, WEEKDAYS, addDays, daysBetween, formatTime, isDate, localParts, parseTime, shortLabel, systemZone, weekStart } from "../dates.js";
+import { expand, occurrenceDates } from "../recurrence.js";
 import { markMap, markOf, resolveNow, sessionNotes } from "../now.js";
-import { alarmLabel, alarmRingOn, finishedTimer, nextAlarm, reminderState, ringStopKey, ringStopOf } from "../alarms.js";
+import { alarmLabel, alarmRingOn, finishedTimer, mergeSkips, nextAlarm, reminderState, removeSkipRange, ringStopKey, ringStopOf } from "../alarms.js";
 import { snoozeTimerId } from "../ring.js";
-import { BUILTIN_RINGTONES, MARKS, PALETTE, REMINDER_TONES, markId, parseWeekday } from "../model.js";
+import { BUILTIN_RINGTONES, MARKS, PALETTE, REMINDER_TONES, TABLES, TABLE_NAMES, markId, parseWeekday } from "../model.js";
 import { numberedTitle } from "./store.js";
 import { plainText } from "../noteformat.js";
 
@@ -229,13 +229,22 @@ export class Service {
     return this.store.upsert("events", patch);
   }
 
-  // scope "occurrence" skips one date of a recurring event; "series" deletes it.
-  removeEvent({ event_id, scope = "series", date }) {
+  // scope "occurrence" skips one date (or every date from date to `to`) of a
+  // recurring event; "series" deletes it. restore: true brings skipped dates back.
+  removeEvent({ event_id, scope = "series", date, to, restore = false }) {
     const ev = this.row("events", event_id);
     if (scope === "occurrence" && ev.repeat) {
       if (!isDate(date)) throw new Error("date (YYYY-MM-DD) is required to remove one occurrence");
-      return this.store.upsert("events", { id: ev.id, exceptions: [...new Set([...(ev.exceptions ?? []), date])] });
+      const last = to || date;
+      if (!isDate(last) || last < date) throw new Error("to must be a date on or after date");
+      if (daysBetween(date, last) > 400) throw new Error("a range of at most 400 days; for longer, change the event's repeat.until");
+      const dates = occurrenceDates({ ...ev, exceptions: [] }, date, last);
+      const have = new Set(ev.exceptions ?? []);
+      for (const d of dates) restore ? have.delete(d) : have.add(d);
+      const row = this.store.upsert("events", { id: ev.id, exceptions: [...have].sort() });
+      return { ...row, [restore ? "restored_dates" : "skipped_dates"]: dates };
     }
+    if (restore) throw new Error("restore works with scope occurrence");
     return this.store.remove("events", ev.id);
   }
 
@@ -558,12 +567,16 @@ export class Service {
   }
 
   // before: an event id, or a course name for every session of that course.
-  setAlarm({ label, time, days, date, before, minutes_before, enabled, alarm_id }) {
+  // skips: [{from, to}] replaces its skip list; until: its last date (null: forever).
+  setAlarm({ label, time, days, date, before, minutes_before, enabled, alarm_id, skips, until }) {
     // An edit changes only what it is given: "turn it off" keeps its time,
     // label and lecture; "make it 9" keeps its label.
     const old = alarm_id ? this.row("alarms", alarm_id) : null;
+    const rules = {};
+    if (skips !== undefined) rules.skips = mergeSkips(skips ?? []);
+    if (until !== undefined) rules.until = until || null;
     if (old) {
-      const patch = { id: old.id };
+      const patch = { id: old.id, ...rules };
       if (label !== undefined) patch.label = label || "Alarm";
       if (enabled !== undefined) patch.enabled = enabled;
       const lead = old.lead_event_id || old.lead_course_id;
@@ -597,7 +610,59 @@ export class Service {
       lead_course_id: leadCourse?.id ?? null,
       lead_minutes: lead ? minutes_before ?? 10 : null,
       enabled,
+      ...(old ? { skips: old.skips ?? [], until: old.until ?? null } : {}),
+      ...rules,
     });
+  }
+
+  // "No alarms today", "skip my 7am alarm next week", "every week except the
+  // week of the 14th": a date range the alarms do not ring on. They stay on
+  // for every other day. all: every enabled alarm (lectures: false leaves the
+  // lecture alarms out). undo: take that range out of their skips again.
+  skipAlarms({ alarm_ids, all = false, lectures = true, from, to, undo = false }) {
+    return this.skipRows("alarms", { ids: alarm_ids, all, from, to, undo, pick: (a) => a.enabled && (lectures || !(a.lead_event_id || a.lead_course_id)) });
+  }
+
+  skipReminders({ reminder_ids, all = false, from, to, undo = false }) {
+    return this.skipRows("reminders", { ids: reminder_ids, all, from, to, undo, pick: (r) => !(r.done_at != null && !r.days?.length) });
+  }
+
+  skipRows(table, { ids, all, from, to, undo, pick }) {
+    const start = from || this.today();
+    const end = to || start;
+    if (!isDate(start) || !isDate(end) || end < start) throw new Error("from and to are dates (YYYY-MM-DD), to on or after from");
+    const rows = all ? this.store.all(table).filter((r) => !r.deleted && pick(r)) : (ids ?? []).map((id) => this.row(table, id));
+    if (!rows.length) throw new Error(all ? `there are no ${table} to skip` : `give ${table === "alarms" ? "alarm_ids" : "reminder_ids"} or all: true`);
+    const today = this.today();
+    const data = this.data();
+    const changed = rows.map((r) => {
+      const skips = undo ? removeSkipRange(r.skips ?? [], start, end) : mergeSkips([...(r.skips ?? []), { from: start, to: end }], today);
+      const row = this.store.upsert(table, { id: r.id, skips });
+      return table === "alarms"
+        ? { id: row.id, label: alarmLabel(row, data), skips: row.skips, until: row.until, next_at: nextAlarm(row, this.data(), this.clock(), this.tz) }
+        : { id: row.id, label: row.label, skips: row.skips, until: row.until, due_at: reminderState(row, this.clock(), this.tz).due_at };
+    });
+    return { [undo ? "unskipped" : "skipped"]: { from: start, to: end }, changed };
+  }
+
+  // --- raw data: every table, for the assistant's full control -----------------
+
+  queryData({ table, id, where = {}, include_deleted = false, limit = 200 }) {
+    if (!TABLE_NAMES.includes(table)) throw new Error(`table must be one of ${TABLE_NAMES.join(", ")}`);
+    let rows = this.store.all(table, { withDeleted: include_deleted });
+    if (id) rows = rows.filter((r) => r.id === id);
+    for (const [k, v] of Object.entries(where || {})) rows = rows.filter((r) => (typeof v === "string" && typeof r[k] === "string" ? r[k].toLowerCase().includes(v.toLowerCase()) : JSON.stringify(r[k]) === JSON.stringify(v)));
+    return { table, columns: ["id", ...TABLES[table].map((c) => c[0]), "updated_at", "deleted"], count: rows.length, rows: rows.slice(0, limit) };
+  }
+
+  // Upsert rows (a patch with an id changes only the given columns; without an
+  // id it is a new row) and delete ids. Every device gets it through sync.
+  writeRows({ table, rows = [], delete_ids = [] }) {
+    if (!TABLE_NAMES.includes(table)) throw new Error(`table must be one of ${TABLE_NAMES.join(", ")}`);
+    if (table === "note_versions") throw new Error("note_versions are written by the server only");
+    const written = rows.map(({ updated_at, deleted, ...r }) => this.store.upsert(table, r));
+    const deleted = delete_ids.map((id) => this.store.remove(table, this.row(table, id).id).id);
+    return { table, written, deleted };
   }
 
   // One alarm per lecture (kind "lecture"), N minutes before every session.
@@ -708,7 +773,7 @@ export class Service {
 
   // When: date + time, days (repeats), or in_minutes from now. A time alone
   // is today, or tomorrow once it has passed.
-  addReminder({ label, text, date, time, days, in_minutes }) {
+  addReminder({ label, text, date, time, days, in_minutes, skips, until }) {
     const what = String(label ?? text ?? "").trim();
     if (!what) throw new Error("say what to remind about (label)");
     const now = this.clock();
@@ -728,12 +793,12 @@ export class Service {
       const p = localParts(now, this.tz);
       d = hm > p.minutes ? p.date : addDays(p.date, 1);
     }
-    return this.store.upsert("reminders", { label: what, time: t, date: repeat.length ? null : d, days: repeat, done_at: repeat.length ? now : null, snooze_at: null });
+    return this.store.upsert("reminders", { label: what, time: t, date: repeat.length ? null : d, days: repeat, done_at: repeat.length ? now : null, snooze_at: null, skips: mergeSkips(skips ?? []), until: until || null });
   }
 
   // action: done | undone | snooze (minutes, default from settings). Or change
   // label, date, time, days.
-  updateReminder({ reminder_id, action, minutes, label, date, time, days }) {
+  updateReminder({ reminder_id, action, minutes, label, date, time, days, skips, until }) {
     const r = this.row("reminders", reminder_id);
     const now = this.clock();
     if (action === "done") return this.store.upsert("reminders", { id: r.id, done_at: now, snooze_at: null });
@@ -741,6 +806,8 @@ export class Service {
     if (action === "snooze") return this.store.upsert("reminders", { id: r.id, snooze_at: now + (Number(minutes) || this.reminderSettings().snooze_min) * 60000 });
     if (action) throw new Error(`unknown action ${action}: done, undone or snooze`);
     const patch = { id: r.id };
+    if (skips !== undefined) patch.skips = mergeSkips(skips ?? []);
+    if (until !== undefined) patch.until = until || null;
     if (label !== undefined) patch.label = String(label).trim() || r.label;
     if (time !== undefined) {
       const hm = parseTime(String(time));

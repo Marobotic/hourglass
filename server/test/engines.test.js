@@ -440,15 +440,6 @@ test("an address that isn't https is refused", async () => {
   assert.match(r.body.error, /https/);
 });
 
-test("fast-lane answers carry cards", async () => {
-  assert.equal((await call("POST", "/api/assistant/message", { text: "set a 10 minute timer" })).status, 200);
-  const done = await waitIdle();
-  const reply = done.messages.at(-1);
-  assert.equal(reply.quick, true);
-  assert.equal(reply.cards[0].kind, "timer");
-  assert.equal(reply.cards[0].duration_s, 600);
-});
-
 test("API entries survive reopening and model switches stay within each provider", async () => {
   const openai = fakeUrl + "/openai";
   const deepseek = fakeUrl + "/deepseek";

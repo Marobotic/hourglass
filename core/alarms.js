@@ -9,7 +9,8 @@ export function alarmLabel(alarm, data) {
   if (!alarm.lead_event_id && !alarm.lead_course_id) return alarm.label || "Alarm";
   const event = data.events.find((e) => e.id === alarm.lead_event_id && !e.deleted);
   const course = data.courses.find((c) => c.id === (alarm.lead_course_id || event?.course_id) && !c.deleted);
-  return `${course?.name || event?.title || "Class"} in ${alarm.lead_minutes ?? 10} min`;
+  const room = event?.location || course?.location || data.events.find((e) => !e.deleted && e.course_id === course?.id && e.location)?.location;
+  return `${course?.name || event?.title || "Class"} in ${alarm.lead_minutes ?? 10} min${room ? ` · ${room}` : ""}`;
 }
 
 // The one occurrence of an alarm that was stopped for the whole account, from
@@ -40,29 +41,78 @@ export function nextAlarm(alarm, data, fromMs, tz) {
   return stop && stop.at === t ? nextAlarmTime(alarm, data, t, tz) : t;
 }
 
-// The alarm's own schedule, whatever was dismissed or skipped.
+// --- exceptions: skips and until ---------------------------------------------
+//
+// An alarm or reminder row may carry skips: [{from, to}] (dates, inclusive,
+// in the app's zone) and until (its last date). It does not ring or show on a
+// skipped date, nor after until. Rows from before these columns have neither.
+export function skipsOf(row) {
+  return (Array.isArray(row?.skips) ? row.skips : [])
+    .filter((k) => k && typeof k.from === "string")
+    .map((k) => ({ from: k.from, to: typeof k.to === "string" && k.to >= k.from ? k.to : k.from }));
+}
+export function skippedOn(row, date) {
+  if (row?.until && date > row.until) return true;
+  return skipsOf(row).some((k) => date >= k.from && date <= k.to);
+}
+// Merge overlapping or touching ranges, sorted; ranges wholly before `keepFrom` are dropped.
+export function mergeSkips(skips, keepFrom = null) {
+  const sorted = skipsOf({ skips }).sort((a, b) => a.from.localeCompare(b.from));
+  const out = [];
+  for (const k of sorted) {
+    const last = out[out.length - 1];
+    if (last && k.from <= addDays(last.to, 1)) { if (k.to > last.to) last.to = k.to; }
+    else out.push({ ...k });
+  }
+  return keepFrom ? out.filter((k) => k.to >= keepFrom) : out;
+}
+// Take [from, to] out of a skip list, splitting ranges that straddle it.
+export function removeSkipRange(skips, from, to) {
+  const out = [];
+  for (const k of skipsOf({ skips })) {
+    if (k.to < from || k.from > to) { out.push(k); continue; }
+    if (k.from < from) out.push({ from: k.from, to: addDays(from, -1) });
+    if (k.to > to) out.push({ from: addDays(to, 1), to: k.to });
+  }
+  return mergeSkips(out);
+}
+// How far ahead to look for a ring: past every skip and a week more.
+function horizonDays(row, today, base) {
+  let last = today;
+  for (const k of skipsOf(row)) if (k.to > last) last = k.to;
+  const extra = last > today ? Math.round((Date.parse(last) - Date.parse(today)) / 86400000) : 0;
+  return Math.min(base + extra, 800);
+}
+
+// The alarm's own schedule, whatever was dismissed or skipped once; its skips
+// and until are part of the schedule.
 export function nextAlarmTime(alarm, data, fromMs, tz) {
   if (alarm.deleted || !alarm.enabled) return null;
   const today = localParts(fromMs, tz).date;
+  if (alarm.until && alarm.until < today) return null;
+  const ok = (t) => !skippedOn(alarm, localParts(t, tz).date);
 
   if (alarm.lead_event_id || alarm.lead_course_id) {
     const evs = data.events.filter((e) => !e.deleted && (alarm.lead_event_id ? e.id === alarm.lead_event_id : e.course_id === alarm.lead_course_id));
     if (!evs.length) return null;
     const courses = new Map(data.courses.filter((c) => !c.deleted).map((c) => [c.id, c]));
     const lead = (alarm.lead_minutes ?? 10) * 60000;
-    const occ = expand(evs, courses, today, addDays(today, HORIZON_DAYS), tz);
-    return occ.map((o) => o.start_ms - lead).find((t) => t > fromMs) ?? null;
+    const occ = expand(evs, courses, today, addDays(today, horizonDays(alarm, today, HORIZON_DAYS)), tz);
+    return occ.map((o) => o.start_ms - lead).find((t) => t > fromMs && ok(t)) ?? null;
   }
 
   if (!alarm.time) return null;
   if (alarm.date) {
     const t = zonedToEpoch(alarm.date, alarm.time, tz);
-    return t > fromMs ? t : null;
+    return t > fromMs && ok(t) ? t : null;
   }
   const days = alarm.days ?? [];
-  for (let i = 0; i <= 7; i++) {
+  const horizon = horizonDays(alarm, today, 7);
+  for (let i = 0; i <= horizon; i++) {
     const d = addDays(today, i);
+    if (alarm.until && d > alarm.until) return null;
     if (days.length && !days.includes(weekday(d))) continue;
+    if (skippedOn(alarm, d)) continue;
     const t = zonedToEpoch(d, alarm.time, tz);
     if (t > fromMs) return t;
   }
@@ -125,7 +175,8 @@ export function reminderState(r, nowMs, tz) {
   const days = r.days ?? [];
   const snooze = r.snooze_at ?? 0;
   if (!days.length) {
-    const at = r.date && r.time ? zonedToEpoch(r.date, r.time, tz) : null;
+    // A one-off on a skipped date (or after until) does not show at all.
+    const at = r.date && r.time && !skippedOn(r, r.date) ? zonedToEpoch(r.date, r.time, tz) : null;
     const done = r.done_at != null;
     const due = done || at === null ? null : Math.max(at, snooze);
     return { due_at: due, next_at: due, occurrence: at, overdue: !done && at !== null && at <= nowMs, done, repeats: false };
@@ -133,9 +184,11 @@ export function reminderState(r, nowMs, tz) {
   const today = localParts(nowMs, tz).date;
   let last = null;
   let upcoming = null;
-  for (let i = -8; i <= 8; i++) {
+  const ahead = horizonDays(r, today, 8);
+  for (let i = -8; i <= ahead; i++) {
     const d = addDays(today, i);
-    if (!days.includes(weekday(d))) continue;
+    if (!days.includes(weekday(d)) || skippedOn(r, d)) continue;
+    if (i > 0 && upcoming !== null) break;
     const t = zonedToEpoch(d, r.time, tz);
     if (t <= nowMs) last = t;
     else if (upcoming === null) upcoming = t;

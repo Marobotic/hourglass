@@ -91,11 +91,19 @@ export default {
       return m.replace(/^opencode\//, '').replace(/^claude-/, '').replace(/-(\d+)-(\d+)$/, ' $1.$2').replace(/^./, (c) => c.toUpperCase());
     }
     // "Claude API · Haiku 5.5", "Free · big-pickle"; the effort is always shown, never just the model.
+    // The label comes from the settings' engine_name, whatever the engine.
+    let engNames = { engine: '', name: '' };
     function engineName() {
-      if (chat.engine === 'anthropic') return 'Claude API';
-      if (chat.engine === 'claude') return 'Claude plan';
-      if (chat.engine === 'openai') return chat.engine_name || 'API';
-      return 'Free';
+      if (chat.engine_name) return chat.engine_name;
+      if (engNames.engine === chat.engine && engNames.name) return engNames.name;
+      return chat.engine === 'anthropic' ? 'Claude API' : chat.engine === 'claude' ? 'Claude plan' : chat.engine === 'openai' ? 'API' : chat.engine === 'free' || !chat.engine ? 'Free' : chat.engine;
+    }
+    async function nameEngine() {
+      if (!chat.engine || chat.engine_name || engNames.engine === chat.engine) return;
+      const want = chat.engine;
+      engNames = { engine: want, name: '' };
+      const st = await api.get('/api/assistant/settings', { quiet: true }).catch(() => null);
+      if (st && chat.engine === want) { engNames = { engine: want, name: st.engine_name || '' }; render(); }
     }
     function lastUsage() {
       const l = chat.messages || [];
@@ -112,6 +120,7 @@ export default {
       }
       if (!d) return;
       chat = d;
+      nameEngine();
       if (pending !== '' && (d.messages || []).some((m) => m.role === 'user' && m.text === pending)) pending = '';
       // Finished: pull what the assistant changed, so every page shows it.
       if (wasBusy && !d.busy && pending === '') { api.post('/api/sync/now', {}, { readOnly: true, quiet: true }).catch(() => {}); ctx.refresh(); }
@@ -545,7 +554,7 @@ export default {
       const st = !chat.enabled ? 'off' : chat.busy ? 'working' : (chat.queue || []).length ? 'queued' : chat.quota ? 'limit' : 'idle';
       stateEl.textContent = st;
       stateEl.className = `ch-state s-${st}`;
-      engineLine.textContent = chat.engine === 'free' || !chat.engine ? 'Free models' : chat.engine === 'claude' ? 'Your Claude plan' : 'Your API key';
+      engineLine.textContent = chat.engine === 'free' || !chat.engine ? 'Free models' : engineName();
       modelChip.replaceChildren(h('span', { text: `${shortModel() || 'Auto'} · ${chat.effort ? chat.effort.charAt(0).toUpperCase() + chat.effort.slice(1) : 'Default'}` }), icon('down', 'gl chip-caret'));
       const mode = chat.mode || 'auto';
       modeChip.replaceChildren(h('span', { text: MODES.find((m) => m.id === mode)?.title || mode }), icon('down', 'gl chip-caret'));
@@ -714,12 +723,11 @@ export default {
       const r = anchor.getBoundingClientRect();
       let s;
       try { s = await api.get('/api/assistant/settings', { quiet: true }); } catch (e) { kit.toast(e.message || 'Could not load models.'); return; }
+      // Every engine lists its own models (GET /api/assistant/models?engine=<id>); the settings' lists are the fallback.
       let models = s.engine === 'free' ? s.free_models || [] : s.engine === 'claude' || s.engine === 'anthropic' ? s.claude_models || [] : [];
-      if (s.engine === 'openai') {
-        const m = await api.get('/api/assistant/models?base_url=' + encodeURIComponent(s.base_url || ''), { quiet: true }).catch(() => null);
-        models = m?.models || [];
-        if (m?.error) kit.toast(m.error);
-      }
+      const m = await api.get('/api/assistant/models?engine=' + encodeURIComponent(s.engine) + (s.engine === 'openai' ? '&base_url=' + encodeURIComponent(s.base_url || '') : ''), { quiet: true }).catch(() => null);
+      if (m?.models?.length || !models.length) models = m?.models || [];
+      if (m?.error) kit.toast(m.error);
       const effortFor = (id) => { if (s.model === id && s.effort) return s.effort; for (const slot in s.efforts || {}) if (s.efforts[slot]?.[id]) return s.efforts[slot][id]; return ''; };
       const ctxText = (n) => (n ? (n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : Math.round(n / 1000) + 'k') : '');
       const items = models.map((m) => {
@@ -732,7 +740,7 @@ export default {
       if (!items.length) items.push({ key: 'none', label: 'No models available', disabled: true });
       items.push({ separator: true }, { key: 'settings', label: 'Change AI…', icon: 'gear' });
       const height = Math.min(items.length * 29 + 40, innerHeight * 0.7);
-      const k = await kit.menu(Math.max(8, r.right - 320), r.top - 8 - height, `Model · ${String(s.engine).toUpperCase()}`, items, { width: 320 });
+      const k = await kit.menu(Math.max(8, r.right - 320), r.top - 8 - height, `Model · ${s.engine_name || String(s.engine).toUpperCase()}`, items, { width: 320 });
       if (!k || k === 'none') return;
       if (k === 'settings') return settingsSheet();
       const [model, effort] = JSON.parse(k);
@@ -766,46 +774,57 @@ export default {
       show();
     }
 
-    // ---- assistant settings: who answers (free models, Claude plan, Claude API, another API) and the keys ----
+    // ---- assistant settings: who answers, driven by each engine's `auth` (key, signin or none) ----
     async function settingsSheet() {
       let s;
       try { s = await api.get('/api/assistant/settings'); } catch { return; }
       let engine = s.engine;
       let baseUrl = s.base_url || s.presets?.[0]?.base_url || '';
-      let signin = '';
+      let signin = '';          // '', starting, waiting (code or device), checking, connecting
+      let login = null;         // { url, code? } of the sign-in in progress
       let poll = 0;
+      let loginId = '';
       const err = h('div', { class: 'overdue' });
       const note = h('div', { class: 'ok-ink' });
       const keyF = kit.field({ type: 'password' });
-      const codeF = kit.field({ placeholder: 'Paste the code from claude.com', onenter: () => finishSignin() });
+      const codeF = kit.field({ placeholder: 'Paste the code or address the page gives you', onenter: () => finishSignin() });
       const engineList = h('div', { class: 'engine-list' });
       const presetRow = h('div', { class: 'row wrap' });
-      const claudeBox = h('div', { class: 'stack8' });
+      const signinBox = h('div', { class: 'stack8' });
       const keyBox = h('div', { class: 'stack8' });
       const saveBtn = kit.btn('Save', () => save(), { kind: 'primary' });
+      const cur = () => (s.engines || []).find((e) => e.id === engine && (e.id !== 'openai' || !e.base_url || baseUrl === e.base_url)) || (s.engines || []).find((e) => e.id === engine) || { id: engine, auth: engine === 'free' ? 'none' : 'key' };
       const hasKey = () => !!s.has_key?.[engine === 'openai' ? 'openai:' + baseUrl : engine];
+      const signedIn = () => { const e = cur(); return e.signed_in !== undefined ? !!e.signed_in : hasKey(); };
       function paint() {
-        swap(engineList, (s.engines || []).map((e) => {
-          const on = engine === e.id && (e.id !== 'openai' || !e.base_url || baseUrl === e.base_url);
-          return h('button', { class: `engine ${on ? 'on' : ''}`, onclick: () => { engine = e.id; if (e.id === 'openai' && e.base_url) baseUrl = e.base_url; err.textContent = ''; note.textContent = ''; keyF.value = ''; paint(); } },
-            h('i', { class: 'radio' }), h('div', { class: 'col grow' }, h('b', { text: e.name }), e.note ? h('small', { class: 'muted', text: e.note }) : null));
+        const e = cur();
+        swap(engineList, (s.engines || []).map((x) => {
+          const on = engine === x.id && (x.id !== 'openai' || !x.base_url || baseUrl === x.base_url);
+          return h('button', { class: `engine ${on ? 'on' : ''}`, onclick: () => { stopPoll(); signin = ''; login = null; engine = x.id; if (x.id === 'openai' && x.base_url) baseUrl = x.base_url; err.textContent = ''; note.textContent = ''; keyF.value = ''; paint(); } },
+            h('i', { class: 'radio' }), h('div', { class: 'col grow' }, h('b', { text: x.name }), x.note ? h('small', { class: 'muted', text: x.note }) : null));
         }));
         presetRow.hidden = engine !== 'openai';
         swap(presetRow, (s.presets || []).map((p) => kit.btn(p.name, () => { baseUrl = p.base_url; keyF.value = ''; paint(); }, { kind: 'subtle', compact: true, cls: baseUrl === p.base_url ? 'active' : '' })));
-        claudeBox.hidden = engine !== 'claude';
-        swap(claudeBox,
-          h('div', { class: 'row' }, kit.btn(signin === 'starting' ? 'Opening claude.com…' : hasKey() ? 'Sign in again' : 'Sign in with Claude', () => startSignin(), { kind: hasKey() ? '' : 'primary', disabled: !!signin || !s.claude_ready }),
-            hasKey() && !signin ? h('span', { class: 'ok-ink' }, icon('check', 'gl'), ' Connected as Claude Pro/Max') : null),
-          signin && signin !== 'starting' ? [h('small', { class: 'muted', text: signin === 'waiting' ? 'Paste the code from claude.com' : signin === 'checking' ? 'Checking your Claude plan…' : 'Connecting…' }),
+        // Sign in: a button; a device code shown big with Copy, or a field to paste the code the page gives back.
+        signinBox.hidden = e.auth !== 'signin';
+        const connected = signedIn();
+        swap(signinBox,
+          h('div', { class: 'row' }, kit.btn(signin === 'starting' ? 'Opening the sign-in page…' : connected ? 'Sign in again' : 'Sign in', () => startSignin(), { kind: connected ? '' : 'primary', disabled: !!signin }),
+            connected && !signin ? h('span', { class: 'ok-ink' }, icon('check', 'gl'), ' Connected') : null),
+          signin && signin !== 'starting' && login?.code ? [h('small', { class: 'muted', text: 'Enter this code on the page' }),
+            h('div', { class: 'row' }, h('b', { class: 'tnum device-code', style: { font: '700 28px/1 var(--mono, monospace)', letterSpacing: '.12em' }, text: login.code }), kit.btn('Copy', () => copy(login.code), { compact: true, icon: 'copy' })),
+            h('small', { class: 'muted', text: signin === 'checking' ? 'Checking your plan…' : 'Waiting for you to finish on the page…' })] : null,
+          signin && signin !== 'starting' && !login?.code ? [h('small', { class: 'muted', text: signin === 'checking' ? 'Checking your plan…' : signin === 'connecting' ? 'Connecting…' : 'Paste the code or address the page gives you' }),
             h('div', { class: 'row' }, codeF, kit.btn(signin === 'waiting' ? 'Connect' : 'Connecting…', () => finishSignin(), { kind: 'primary', disabled: signin !== 'waiting' }))] : null,
-          !s.claude_ready ? h('small', { class: 'faint', text: "Claude Code isn't installed on the server yet: this choice will work once it is." }) : null,
-          s.claude_model_source === 'fallback' ? h('small', { class: 'faint', text: 'Using the default Claude model list.' }) : null);
-        keyBox.hidden = engine === 'free' || engine === 'claude';
-        keyF.placeholder = hasKey() ? '•••••••• (saved; paste to replace)' : engine === 'anthropic' ? 'sk-ant-api…' : 'Your API key';
-        swap(keyBox, kit.labeled('API key', keyF), engine === 'openai' && baseUrl.includes('api.deepseek.com') ? h('a', { href: 'https://platform.deepseek.com/api_keys', text: 'Get a DeepSeek API key' }) : null);
-        saveBtn.disabled = !(engine === 'free' || engine === 'claude' ? true : hasKey() || keyF.value.trim());
+          engine === 'claude' && s.claude_ready === false ? h('small', { class: 'faint', text: "Claude Code isn't installed on the server yet: this choice will work once it is." }) : null,
+          engine === 'claude' && s.claude_model_source === 'fallback' ? h('small', { class: 'faint', text: 'Using the default Claude model list.' }) : null);
+        keyBox.hidden = e.auth !== 'key';
+        keyF.placeholder = hasKey() ? '•••••••• (saved; paste to replace)' : e.key_placeholder || (engine === 'anthropic' ? 'sk-ant-api…' : 'Your API key');
+        swap(keyBox, kit.labeled('API key', keyF), e.key_url ? h('a', { href: e.key_url, text: 'Get a key', onclick: (ev) => { ev.preventDefault(); openUrl(e.key_url); } }) : null);
+        saveBtn.disabled = e.auth === 'key' ? !(hasKey() || keyF.value.trim()) : !!signin;
       }
       keyF.addEventListener('input', paint);
+      const stopPoll = () => { clearInterval(poll); poll = 0; };
       async function save() {
         err.textContent = '';
         saveBtn.disabled = true;
@@ -816,35 +835,37 @@ export default {
         try { await api.post('/api/assistant/settings', body, { readOnly: true, quiet: true }); sh.close(); load(); }
         catch (e) { err.textContent = e.message; saveBtn.querySelector('.lbl').textContent = 'Save'; paint(); }
       }
-      // Claude plan: Claude Code's own sign-in runs on the server; claude.com shows a code at the end, which comes back here.
+      // Sign-in for any engine: POST /api/assistant/<id>/login, then poll .../login/status every 2 s.
       async function startSignin() {
-        err.textContent = ''; note.textContent = ''; signin = 'starting'; paint();
+        const id = loginId = engine;
+        err.textContent = ''; note.textContent = ''; signin = 'starting'; login = null; paint();
         try {
-          const d = await api.post('/api/assistant/claude/login', {}, { readOnly: true, quiet: true });
+          const d = await api.post(`/api/assistant/${id}/login`, {}, { readOnly: true, quiet: true });
+          login = d;
           signin = 'waiting'; paint();
           openUrl(d.url);
-          codeF.focus();
-          clearInterval(poll);
+          if (!d.code) codeF.focus();
+          stopPoll();
           poll = setInterval(async () => {
-            const st = await api.get('/api/assistant/claude/login/status', { quiet: true }).catch(() => null);
+            const st = await api.get(`/api/assistant/${id}/login/status`, { quiet: true }).catch(() => null);
             if (!st) return;
-            if (st.state === 'connected') { clearInterval(poll); signin = ''; codeF.value = ''; engine = 'claude'; s = await api.get('/api/assistant/settings').catch(() => s); note.textContent = st.message || 'Connected as Claude Pro/Max'; paint(); }
-            else if (st.state === 'error') { clearInterval(poll); signin = ''; err.textContent = st.message; paint(); }
-            else if (st.state === 'checking') { signin = 'checking'; paint(); }
-          }, 1000);
-        } catch (e) { signin = ''; err.textContent = e.message || 'Could not start the sign-in.'; paint(); }
+            if (st.state === 'connected') { stopPoll(); signin = ''; login = null; codeF.value = ''; s = await api.get('/api/assistant/settings').catch(() => s); if (engine === id) note.textContent = st.message || 'Connected'; paint(); load(); }
+            else if (st.state === 'error') { stopPoll(); signin = ''; login = null; err.textContent = st.message || 'Sign-in failed.'; paint(); }
+            else if (st.state === 'checking' || st.state === 'connecting') { signin = st.state; paint(); }
+          }, 2000);
+        } catch (e) { signin = ''; login = null; err.textContent = e.message || 'Could not start the sign-in.'; paint(); }
       }
       async function finishSignin() {
-        if (!codeF.value.trim()) return;
+        if (!codeF.value.trim() || !loginId) return;
         signin = 'connecting'; paint();
-        try { await api.post('/api/assistant/claude/login/code', { code: codeF.value.trim(), async: true }, { readOnly: true, quiet: true }); }
+        try { await api.post(`/api/assistant/${loginId}/login/code`, { code: codeF.value.trim(), async: true }, { readOnly: true, quiet: true }); }
         catch (e) { signin = ''; err.textContent = e.message; paint(); }
       }
       const sh = kit.sheet({
         title: 'Assistant AI', subtitle: 'Pick who answers. Keys are stored encrypted on your account.',
-        body: [engineList, presetRow, claudeBox, keyBox, err, note],
+        body: [engineList, presetRow, signinBox, keyBox, err, note],
         footer: [h('span', { class: 'grow' }), kit.btn('Cancel', () => sh.close()), saveBtn],
-        onClose: () => { clearInterval(poll); if (signin) api.post('/api/assistant/claude/login/cancel', {}, { readOnly: true, quiet: true }).catch(() => {}); },
+        onClose: () => { stopPoll(); if (signin && loginId) api.post(`/api/assistant/${loginId}/login/cancel`, {}, { readOnly: true, quiet: true }).catch(() => {}); },
       });
       paint();
     }

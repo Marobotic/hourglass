@@ -1,6 +1,25 @@
 // Pieces several pages share (round 5): the note card, the live class card's progress line, the rail timeline.
 import { h, icon } from '../dom.js';
 
+// The room, as its own element (never part of a " · " line): a solid square tag in the course colour with readable
+// text. big: the hero version with a ROOM caption. No room, no element.
+export function roomTag(room, color, { big = false } = {}) {
+  room = String(room || '').trim();
+  if (!room) return null;
+  const m = /^#([0-9a-f]{6})$/i.exec(String(color || '').trim());
+  let ink = '#fff';
+  if (m) {
+    const n = parseInt(m[1], 16);
+    const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    const L = 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+    ink = L > 0.4 ? '#111' : '#fff';
+  }
+  const style = { '--room': m ? color : 'var(--c, var(--accent))', '--room-ink': ink };
+  return big
+    ? h('div', { class: 'room-big', style }, h('small', { text: 'ROOM' }), h('b', { class: 'tnum', text: room }))
+    : h('span', { class: 'room-tag tnum', style, title: 'Room ' + room, text: room });
+}
+
 // A note's to-dos, in order: { text, done }.
 export function todosOf(U, body) {
   const out = [];
@@ -41,6 +60,6 @@ export function timeline(items) {
   return h('div', { class: 'tl' }, items.map((it) => h(it.onclick ? 'button' : 'div', { class: `it ${it.next ? 'next' : ''} ${it.dim ? 'dim' : ''}`, style: { '--c': it.color || 'var(--muted)' }, onclick: it.onclick },
     h('span', { class: 't tnum', text: it.time }),
     h('i', { class: 'n' }),
-    h('span', { class: 'b' }, h('span', { class: 'h ellipsis', text: it.title }), it.sub ? h('span', { class: 'm ellipsis', text: it.sub }) : null),
+    h('span', { class: 'b' }, h('span', { class: 'h ellipsis', text: it.title }), it.sub ? h('span', { class: 'm ellipsis', text: it.sub }) : null, it.room ? h('span', { class: 'b-room' }, it.room) : null),
     it.chip || h('span'))));
 }

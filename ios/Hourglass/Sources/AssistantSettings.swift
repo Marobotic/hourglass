@@ -18,13 +18,27 @@ struct AssistantSettingsSheet: View {
     @State private var key = ""
     @State private var code = ""
     @State private var signin = "" // "", starting, waiting, finishing
-    @State private var signinMessage = "Paste the code from claude.com"
+    @State private var signinMessage = "Paste the code from the sign-in page"
+    @State private var deviceCode = ""
+    @State private var signinEngine = ""
     @State private var error = ""
     @State private var note = ""
     @State private var saving = false
 
     private func list(_ k: String) -> [[String: Any]] { s?[k] as? [[String: Any]] ?? [] }
-    private var hasKey: Bool { ((s?["has_key"] as? [String: Any])?[engine == "openai" ? "openai:" + baseUrl : engine] as? Bool) ?? false }
+    // The selected engine's entry in settings.engines: its auth kind ("key", "signin", "none") drives this page.
+    private var info: [String: Any] {
+        list("engines").first { ($0["id"] as? String) == engine && (engine != "openai" || ($0["base_url"] as? String ?? "") == baseUrl) }
+            ?? list("engines").first { ($0["id"] as? String) == engine } ?? [:]
+    }
+    private var auth: String {
+        if let a = info["auth"] as? String { return a }
+        return engine == "free" ? "none" : engine == "claude" || engine == "codex" || engine == "agy" ? "signin" : "key"
+    }
+    private var signedIn: Bool { (info["signed_in"] as? Bool) ?? hasStoredKey }
+    private var hasStoredKey: Bool { ((s?["has_key"] as? [String: Any])?[engine == "openai" ? "openai:" + baseUrl : engine] as? Bool) ?? false }
+    private var hasKey: Bool { auth == "signin" ? signedIn : hasStoredKey }
+    private var keyUrl: URL? { (info["key_url"] as? String).flatMap { URL(string: $0) } }
     private var isDeepSeek: Bool { engine == "openai" && baseUrl.contains("api.deepseek.com") }
     private var claudeReady: Bool { s?["claude_ready"] as? Bool ?? false }
     private var options: [(String, String)] {
@@ -53,17 +67,21 @@ struct AssistantSettingsSheet: View {
             engine = d["engine"] as? String ?? "free"
             model = d["model"] as? String ?? ""
             baseUrl = (d["base_url"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (list("presets").first?["base_url"] as? String ?? "")
-            if engine == "openai" { await loadModels() }
+            if usesModelList { await loadModels() }
         } catch { self.error = error.localizedDescription }
     }
+    // Engines with their own model list from GET /models (the others keep the lists in settings).
+    private var usesModelList: Bool { !["free", "claude", "anthropic"].contains(engine) }
     private func loadModels() async {
         apiModels = []
         let requestedUrl = baseUrl
         let enc = requestedUrl.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
-        if let d = try? await store.assistant("GET", "/models?base_url=" + enc) {
-            guard engine == "openai", baseUrl == requestedUrl else { return }
+        let requestedEngine = engine
+        let query = "?engine=" + engine + (engine == "openai" ? "&base_url=" + enc : "")
+        if let d = try? await store.assistant("GET", "/models" + query) {
+            guard engine == requestedEngine, engine != "openai" || baseUrl == requestedUrl else { return }
             apiModels = d["models"] as? [[String: Any]] ?? []
-            if let e = d["error"] as? String, !e.isEmpty, hasKey { note = e }
+            if let e = d["error"] as? String, !e.isEmpty, hasKey || auth == "none" { note = e }
         }
     }
 
@@ -79,7 +97,8 @@ struct AssistantSettingsSheet: View {
                         Button {
                             guard !on else { return }
                             engine = id; if id == "openai" { baseUrl = e["base_url"] as? String ?? "" }; model = (s?["models"] as? [String: Any])?[id == "openai" ? "openai:" + baseUrl : id] as? String ?? ""; error = ""; note = ""; key = ""
-                            if id == "openai" { Task { await loadModels() } }
+                            apiModels = []
+                            if !["free", "claude", "anthropic"].contains(id) { Task { await loadModels() } }
                         } label: {
                             HStack(spacing: 12) {
                                 ZStack {
@@ -89,6 +108,7 @@ struct AssistantSettingsSheet: View {
                                 VStack(alignment: .leading, spacing: 1) {
                                     T(e["name"] as? String ?? "", 14, bold: on)
                                     T(e["note"] as? String ?? "", 12, H.muted)
+                                    if (e["auth"] as? String) == "signin", (e["signed_in"] as? Bool) == true { T("✓ Connected", 12, H.teal) }
                                 }
                                 Spacer(minLength: 0)
                             }
@@ -116,45 +136,56 @@ struct AssistantSettingsSheet: View {
                         field("https://…/v1", text: $baseUrl).onSubmit { model = ""; Task { await loadModels() } }
                     }
 
-                    if engine == "claude" {
+                    if auth == "signin" {
                         HStack(spacing: 10) {
-                            HButton(signin == "starting" ? "Opening claude.com…" : hasKey ? "Sign in again" : "Sign in with Claude", primary: !hasKey, enabled: signin.isEmpty && claudeReady) {
-                                error = ""; note = ""; signin = "starting"
+                            HButton(signin == "starting" ? "Opening the sign-in page…" : signedIn ? "Sign in again" : "Sign in", primary: !signedIn, enabled: signin.isEmpty && (engine != "claude" || claudeReady)) {
+                                error = ""; note = ""; deviceCode = ""; signin = "starting"; signinEngine = engine
+                                let id = engine
                                 Task {
                                     do {
-                                        let d = try await store.assistant("POST", "/claude/login")
-                                        signin = "waiting"
+                                        let d = try await store.assistant("POST", "/\(id)/login")
+                                        deviceCode = d["code"] as? String ?? ""
+                                        signin = deviceCode.isEmpty ? "waiting" : "device"
                                         guard let u = URL(string: d["url"] as? String ?? "") else { throw URLError(.badURL) }
                                         openURL(u) { accepted in
-                                            if !accepted { signin = ""; error = "Could not open claude.com. Open the link again or paste a token instead." }
+                                            if !accepted { signin = ""; error = "Could not open the sign-in page. Try again." }
                                         }
                                     } catch { signin = ""; self.error = error.localizedDescription }
                                 }
                             }
-                            if hasKey && signin.isEmpty { T("✓ Connected as Claude Pro/Max", 12, H.teal) }
+                            if signedIn && signin.isEmpty { T("✓ Connected", 12, H.teal) }
                         }
-                        if signin == "waiting" || signin == "connecting" || signin == "checking" {
-                            T(signin == "waiting" ? "Paste the code from claude.com" : signin == "connecting" ? "Connecting…" : "Checking your Claude plan…", 12, H.muted)
-                            field("Code, callback URL, or sk-ant-oat token", text: $code)
+                        if signin == "device" || (signin == "connecting" && !deviceCode.isEmpty) || (signin == "checking" && !deviceCode.isEmpty) {
+                            T("Enter this code on the page", 12, H.muted)
+                            HStack(spacing: 12) {
+                                Text(deviceCode).font(.custom("JetBrainsMono-Bold", fixedSize: 28)).foregroundStyle(H.fg).textSelection(.enabled)
+                                Spacer(minLength: 0)
+                                HButton("Copy", icon: "doc.on.doc", compact: true) { UIPasteboard.general.string = deviceCode }
+                            }
+                            .padding(12).overlay(Rectangle().strokeBorder(H.border, lineWidth: 1))
+                            T(signin == "device" ? "Waiting for you to finish signing in…" : signin == "connecting" ? "Connecting…" : "Checking your plan…", 12, H.muted)
+                        } else if signin == "waiting" || signin == "connecting" || signin == "checking" {
+                            T(signin == "waiting" ? "Paste the code or URL the page gives you" : signin == "connecting" ? "Connecting…" : "Checking your plan…", 12, H.muted)
+                            field("Code or callback URL", text: $code)
                             HButton(signin == "waiting" ? "Connect" : "Connecting…", primary: true, enabled: signin == "waiting" && !code.trimmingCharacters(in: .whitespaces).isEmpty) {
                                 error = ""; signin = "connecting"
+                                let id = signinEngine
                                 Task {
                                     do {
-                                        let d = try await store.assistant("POST", "/claude/login/code", ["code": code.trimmingCharacters(in: .whitespaces), "async": true])
+                                        _ = try await store.assistant("POST", "/\(id)/login/code", ["code": code.trimmingCharacters(in: .whitespaces), "async": true])
                                         signin = "connecting"
                                     } catch { signin = ""; self.error = error.localizedDescription }
                                 }
                             }
                         }
-                        if !claudeReady { T("Claude Code isn't installed on the server yet: this choice will work once it is.", 12, H.gold) }
+                        if engine == "claude" && !claudeReady { T("Claude Code isn't installed on the server yet: this choice will work once it is.", 12, H.gold) }
                     }
 
-                    if engine != "free" && engine != "claude" {
-                        label(engine == "claude" ? "CLAUDE TOKEN" : "API KEY")
-                        if engine == "claude" { T("On your own PC, run claude setup-token in a terminal with Claude Code installed. Sign in, then paste the sk-ant-oat token it prints.", 12, H.faint) }
-                        SecureField("", text: $key, prompt: Text(hasKey ? "•••••••• (saved; paste to replace)" : engine == "anthropic" ? "sk-ant-api…" : engine == "claude" ? "sk-ant-oat…" : isDeepSeek ? "DeepSeek API key" : "Your API key").foregroundStyle(H.faint))
+                    if auth == "key" {
+                        label("API KEY")
+                        SecureField("", text: $key, prompt: Text(hasStoredKey ? "•••••••• (saved; paste to replace)" : (info["key_placeholder"] as? String) ?? (engine == "anthropic" ? "sk-ant-api…" : "Your API key")).foregroundStyle(H.faint))
                             .font(H.ui(14)).foregroundStyle(H.fg).padding(10).background(H.surface).overlay(Rectangle().strokeBorder(H.border, lineWidth: 1))
-                        if isDeepSeek, let url = URL(string: "https://platform.deepseek.com/api_keys") { Link("Get a DeepSeek API key", destination: url).font(H.ui(12)).foregroundStyle(H.muted) }
+                        if let url = keyUrl { Link("Get a key", destination: url).font(H.ui(12)).foregroundStyle(H.muted) }
                     }
 
                     label("MODEL")
@@ -162,7 +193,7 @@ struct AssistantSettingsSheet: View {
                         ForEach(options.indices, id: \.self) { i in Button(options[i].0) { model = options[i].1 } }
                     } label: {
                         HStack {
-                            T(options.first { $0.1 == current }?.0 ?? (engine == "openai" ? (hasKey ? "Loading this API's models…" : "Save your key first, then pick a model.") : "—"), 13, lines: 1)
+                            T(options.first { $0.1 == current }?.0 ?? (usesModelList ? (hasKey || auth == "none" ? "Loading models…" : auth == "signin" ? "Sign in first, then pick a model." : "Save your key first, then pick a model.") : "—"), 13, lines: 1)
                             Spacer()
                             Image(systemName: "chevron.up.chevron.down").font(.system(size: 11)).foregroundStyle(H.muted)
                         }
@@ -199,7 +230,7 @@ struct AssistantSettingsSheet: View {
                             saving = false
                         }
                     }
-                    .disabled(saving || s == nil || !(engine == "free" || hasKey || !key.trimmingCharacters(in: .whitespaces).isEmpty))
+                    .disabled(saving || s == nil || !(auth == "none" || hasKey || !key.trimmingCharacters(in: .whitespaces).isEmpty))
                     .foregroundStyle(H.accent)
                 }
             }
@@ -214,17 +245,19 @@ struct AssistantSettingsSheet: View {
             }
         }
         .task(id: signin) {
-            while ["waiting", "connecting", "checking"].contains(signin) {
-                try? await Task.sleep(for: .seconds(1))
-                guard let d = try? await store.assistant("GET", "/claude/login/status") else { continue }
+            while ["waiting", "device", "connecting", "checking"].contains(signin) {
+                try? await Task.sleep(for: .seconds(2))
+                let id = signinEngine
+                guard let d = try? await store.assistant("GET", "/\(id)/login/status") else { continue }
                 let state = d["state"] as? String ?? ""
-                if state == "connected" { signin = ""; code = ""; note = d["message"] as? String ?? "Connected as Claude Pro/Max"; await load() }
-                else if state == "error" { signin = ""; error = d["message"] as? String ?? "Sign-in failed." }
+                if state == "connected" { signin = ""; code = ""; deviceCode = ""; note = d["message"] as? String ?? "Connected"; await load() }
+                else if state == "error" { signin = ""; deviceCode = ""; error = d["message"] as? String ?? "Sign-in failed." }
                 else if state == "waiting_code" { signin = "waiting" }
+                else if state == "waiting_device" { signin = "device" }
                 else if !state.isEmpty { signin = state }
             }
         }
-        .onDisappear { if !signin.isEmpty { Task { _ = try? await store.assistant("POST", "/claude/login/cancel") } } }
+        .onDisappear { if !signin.isEmpty { let id = signinEngine; Task { _ = try? await store.assistant("POST", "/\(id)/login/cancel") } } }
     }
 
     private func label(_ t: String) -> some View { Text(t).font(H.ui(12)).tracking(1).foregroundStyle(H.muted) }

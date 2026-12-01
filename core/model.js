@@ -51,6 +51,10 @@ export const TABLES = {
     ["lead_course_id", "text", null],
     ["lead_minutes", "int", null],
     ["enabled", "bool", 1],
+    // Exceptions to its schedule: [{from, to}] dates (inclusive, in the app's
+    // zone) it does not ring on, and the last date it rings (null: forever).
+    ["skips", "json", []],
+    ["until", "text", null],
   ],
   // "Remind me to call mom at 6": a notification (and, if chosen, a short
   // tone), not an alarm. Once (date) or on weekdays (days). done_at: when it
@@ -63,6 +67,8 @@ export const TABLES = {
     ["days", "json", []],
     ["done_at", "int", null],
     ["snooze_at", "int", null],
+    ["skips", "json", []], // as for alarms: dates it does not show on
+    ["until", "text", null],
   ],
   clocks: [
     ["zone", "text", ""],
@@ -185,6 +191,11 @@ export function validate(table, r) {
   if (table === "alarms") {
     if (!r.lead_event_id && !r.lead_course_id && !isTime(r.time)) fail("time (HH:MM), lead_event_id or lead_course_id is required");
     if (r.date && !isDate(r.date)) fail("date must be YYYY-MM-DD");
+  }
+  if (table === "alarms" || table === "reminders") {
+    if (r.skips != null && !Array.isArray(r.skips)) fail("skips must be a list of {from, to}");
+    for (const k of r.skips ?? []) if (!isDate(k?.from) || !isDate(k?.to ?? k?.from)) fail("skips are {from: YYYY-MM-DD, to: YYYY-MM-DD}");
+    if (r.until != null && !isDate(r.until)) fail("until must be YYYY-MM-DD");
   }
   if (table === "reminders") {
     if (!isTime(r.time)) fail("time must be HH:MM");

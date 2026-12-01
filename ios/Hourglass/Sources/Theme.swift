@@ -505,7 +505,7 @@ struct BlockCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .trailing, spacing: 4) {
-                if let l = o.location { T(l, 14, H.soft, lines: 1) }
+                RoomTag(room: o.location, color: o.color)
                 if live { T(Dates.left((b.endMs - clock + 59_999) / 60_000), 13, H.accentInk, bold: true, lines: 1) }
             }
             .fixedSize()
@@ -527,5 +527,32 @@ struct BlockCard: View {
         }
         .opacity(past ? 0.6 : 1)
         .contentShape(Rectangle())
+    }
+}
+
+// The room: the one detail read on the way in. Bold, in the course colour lifted for the dark
+// ground, no box: a short course-colour rule on the left of the compact tag. No room: nothing.
+// `large` is the Now card's version: a small ROOM caption and bigger digits.
+struct RoomTag: View {
+    let room: String?
+    var color: String? = nil
+    var large = false
+    var body: some View {
+        if let r = room?.trimmingCharacters(in: .whitespaces), !r.isEmpty {
+            let base = color.map { Color(hex: $0) } ?? H.accent
+            let ink = base.mix(with: .white, by: 0.35)
+            if large {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("ROOM").font(H.ui(11, .semibold)).tracking(1.5).foregroundStyle(H.muted)
+                    Text(r).font(.custom("JetBrainsMono-Bold", fixedSize: 22)).monospacedDigit().foregroundStyle(ink).lineLimit(1).minimumScaleFactor(0.6)
+                }
+            } else {
+                HStack(spacing: 6) {
+                    Rectangle().fill(base).frame(width: 2)
+                    Text(r).font(.custom("JetBrainsMono-Bold", fixedSize: 13)).monospacedDigit().foregroundStyle(ink).lineLimit(1)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }

@@ -159,7 +159,7 @@ struct NowHero: View {
     private func card(_ b: Block) -> some View {
         let live: Bool = clock >= b.startMs && clock < b.endMs
         let color: Color = live ? H.accent : Color(hex: b.first.color)
-        let meta: String = [Dates.range(b.start, b.end), b.first.location, b.first.teacher.map { String($0.split(separator: ",").first ?? "") }].compactMap { $0 }.joined(separator: " · ")
+        let meta: String = [Dates.range(b.start, b.end), b.first.teacher.map { String($0.split(separator: ",").first ?? "") }].compactMap { $0 }.joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 8) {
                 if live { Chip(text: "Live", style: .live) } else { Chip(text: "Next" + (b.first.date == today ? "" : " · " + Dates.short(b.first.date)), style: .line) }
@@ -168,6 +168,7 @@ struct NowHero: View {
                 left(b, live)
             }
             Text(b.first.title).font(H.ui(28, .bold)).tracking(-0.5).foregroundStyle(H.fg).lineLimit(3).padding(.top, 16)
+            RoomTag(room: b.first.location, color: b.first.color, large: true).padding(.top, 16)
             T(meta, 14, H.soft).padding(.top, 8)
             if b.parts.count > 1 { T(b.parts.map { "\(kindLabel($0.kind)) \(Dates.t($0.start_time))" }.joined(separator: " · "), 12, H.faint).padding(.top, 4) }
             if live { HeroProgress(b: b, clock: clock).padding(.top, 24) }
@@ -393,7 +394,7 @@ private struct TimelineItem: View {
     let clock: Int64
     var body: some View {
         let color: Color = Color(hex: b.first.color)
-        let sub: String = [b.parts.map { kindLabel($0.kind) }.joined(separator: " + "), b.first.location, "until \(Dates.t(b.end))"].compactMap { $0 }.joined(separator: " · ")
+        let sub: String = [b.parts.map { kindLabel($0.kind) }.joined(separator: " + "), "until \(Dates.t(b.end))"].compactMap { $0 }.joined(separator: " · ")
         HStack(alignment: .top, spacing: 8) {
             T(Dates.t(b.start), 14, next ? H.fg : H.soft, bold: true, lines: 1)
                 .padding(.top, 8)
@@ -405,6 +406,7 @@ private struct TimelineItem: View {
             VStack(alignment: .leading, spacing: 2) {
                 T(b.first.title, 16, bold: true, lines: 1)
                 T(sub, 13, H.muted, lines: 1)
+                RoomTag(room: b.first.location, color: b.first.color).padding(.top, 2)
                 if next { T("Next · starts " + Dates.relative((b.startMs - clock + 59_999) / 60_000), 13, H.tealInk, weight: .semibold, lines: 1).padding(.top, 2) }
             }
             .padding(.vertical, 8)
@@ -478,7 +480,7 @@ private struct ComingUp: View {
                 SectionLabel(text: "Coming up", detail: "this week")
                 ForEach(events) { o in
                     let days: Int = Dates.between(today, o.date)
-                    UpTile(icon: o.kind == "exam" ? "flag" : "calendar", title: o.title, sub: [Dates.short(o.date), Dates.t(o.start_time), o.location].compactMap { $0 }.joined(separator: " · "), when: days == 1 ? "tomorrow" : "in \(days) days", gold: true)
+                    UpTile(icon: o.kind == "exam" ? "flag" : "calendar", title: o.title, sub: [Dates.short(o.date), Dates.t(o.start_time)].compactMap { $0 }.joined(separator: " · "), when: days == 1 ? "tomorrow" : "in \(days) days", gold: true, room: o.location, roomColor: o.color)
                         .onTapGesture { sheets.session = o }
                 }
                 if let n = inbox {
@@ -497,12 +499,15 @@ private struct UpTile: View {
     let sub: String
     let when: String
     let gold: Bool
+    var room: String? = nil
+    var roomColor: String? = nil
     var body: some View {
         HStack(spacing: 16) {
             Image(systemName: icon).font(.system(size: 16)).foregroundStyle(H.muted).frame(width: 40, height: 40).background(H.surface3)
             VStack(alignment: .leading, spacing: 4) {
                 T(title, 16, bold: true, lines: 1)
                 T(sub, 13, H.muted, lines: 1)
+                RoomTag(room: room, color: roomColor).padding(.top, 2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             T(when, 13, gold ? H.gold : H.muted, bold: true, lines: 1).fixedSize()
@@ -945,6 +950,10 @@ struct TimeView: View {
                     if let first = upcoming.first { NextRing(a: first.0, at: first.1, then: upcoming.dropFirst().first, clock: clock) }
                     HStack(spacing: 12) {
                         SectionLabel(text: "Alarms", detail: alarms.isEmpty ? nil : "\(alarms.count) · \(alarms.filter { $0.0.enabled == 1 }.count) on")
+                        let skipped = store.todaySkipped()
+                        if alarms.contains(where: { $0.0.enabled == 1 }) {
+                            HButton(skipped ? "Undo skip" : "Skip today", icon: skipped ? "arrow.uturn.backward" : "forward.end", ghost: true, compact: true) { store.skipAlarms(all: true, from: Dates.today(), undo: skipped) }
+                        }
                         HButton("New", icon: "plus") { sheets.alarm = true }
                     }
                     if alarms.isEmpty {
@@ -1012,11 +1021,43 @@ private struct NextRing: View {
     }
 }
 
+// The alarm's skip rules ("Skips today · Until 31 Jan") with × on each skip still to come.
+private struct AlarmRulesRow: View {
+    @EnvironmentObject var store: Store
+    let a: Alarm
+    let today: String
+    var body: some View {
+        if let line = SkipRules.line(a.skips, a.until, today: today) {
+            let skips: [SkipRange] = a.skips ?? []
+            HStack(spacing: 6) {
+                T(line, 13, H.gold, lines: 1)
+                ForEach(Array(skips.indices), id: \.self) { i in
+                    if (skips[i].to.isEmpty ? skips[i].from : skips[i].to) >= today {
+                        removeButton(i, skips)
+                    }
+                }
+            }
+            .padding(.top, 4)
+        }
+    }
+    private func removeButton(_ i: Int, _ skips: [SkipRange]) -> some View {
+        Button {
+            var s = skips
+            s.remove(at: i)
+            store.setRules(a, skips: s, until: a.until)
+        } label: {
+            Image(systemName: "xmark").font(.system(size: 11, weight: .medium)).foregroundStyle(H.muted).frame(width: 28, height: 28).contentShape(Rectangle())
+        }
+        .accessibilityLabel("Remove skip " + SkipRules.label(skips[i], today))
+    }
+}
+
 private struct AlarmCard: View {
     @EnvironmentObject var store: Store
     let a: Alarm
     let next: Int64?
     let clock: Int64
+    @State private var rules = false
     @State private var confirmDelete = false
     var body: some View {
         let on: Bool = a.enabled == 1
@@ -1031,6 +1072,7 @@ private struct AlarmCard: View {
             }
             T(Alarms.displayLabel(a, store.db.courses, store.db.events), 16, bold: true, lines: 1).padding(.top, 8)
             T(alarmRepeat(a, store), 13, H.muted, lines: 1).padding(.top, 4)
+            AlarmRulesRow(a: a, today: Dates.dayOf(clock))
             if let s = skipped {
                 HStack(spacing: 6) {
                     Image(systemName: "forward.end").font(.system(size: 13)).foregroundStyle(H.gold)
@@ -1059,6 +1101,7 @@ private struct AlarmCard: View {
         .opacity(on ? 1 : 0.6)
         .lively("alarm:\(a.id)", "\(a.updated_at)")
         .animation(HMotion.on(HMotion.sheet), value: skipped)
+        .sheet(isPresented: $rules) { AlarmRulesSheet(alarm: a).environmentObject(store) }
         .confirmationDialog("Delete alarm?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { store.removeAlarm(a) }
         } message: { Text("\"\(Alarms.displayLabel(a, store.db.courses, store.db.events))\" will be removed from every device.") }
@@ -1080,6 +1123,7 @@ private struct AlarmCard: View {
                     }
                 }
                 Menu {
+                    Button { rules = true } label: { Label("Skip dates…", systemImage: "calendar.badge.minus") }
                     Button(role: .destructive) { confirmDelete = true } label: { Label("Delete alarm", systemImage: "trash") }
                 } label: {
                     Image(systemName: "ellipsis").font(.system(size: 15, weight: .medium)).foregroundStyle(H.muted).frame(width: 36, height: 36).contentShape(Rectangle())

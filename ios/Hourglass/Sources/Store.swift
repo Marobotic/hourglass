@@ -998,12 +998,33 @@ final class Store: ObservableObject {
         for t in db.timers where t.deleted == 0 && t.state == "running" && (t.ends_at ?? .max) < nowMs() - 2000 { save(finished(t)) }
     }
 
-    func addAlarm(label: String, time: String?, days: [Int], date: String?, leadCourse: String?, leadMinutes: Int?) {
+    func addAlarm(label: String, time: String?, days: [Int], date: String?, leadCourse: String?, leadMinutes: Int?, skips: [SkipRange] = [], until: String? = nil) {
         let lbl = label.isEmpty ? (leadCourse.flatMap { course($0)?.name }.map { "\($0) in \(leadMinutes ?? 10) min" } ?? "Alarm") : label
-        save(Alarm(label: lbl, time: leadCourse == nil ? time : nil, days: days, date: date, lead_course_id: leadCourse, lead_minutes: leadMinutes))
+        save(Alarm(label: lbl, time: leadCourse == nil ? time : nil, days: days, date: date, lead_course_id: leadCourse, lead_minutes: leadMinutes, skips: skips, until: until))
     }
     func setEnabled(_ a: Alarm, _ on: Bool) { var a = a; a.enabled = on ? 1 : 0; save(a) }
     func removeAlarm(_ a: Alarm) { var a = a; a.deleted = 1; save(a) }
+    // Skip rules (patch 0.5): "Skip today" for every enabled alarm, or one alarm's own list.
+    func skipAlarms(all: Bool = false, ids: [String] = [], from: String, to: String? = nil, undo: Bool = false) {
+        let to = to ?? from
+        for a in db.alarms where a.deleted == 0 && (all ? a.enabled == 1 : ids.contains(a.id)) {
+            var a = a
+            a.skips = Store.applySkip(a.skips, from, to, undo)
+            save(a)
+        }
+    }
+    func setRules(_ a: Alarm, skips: [SkipRange], until: String?) { var a = a; a.skips = skips; a.until = until; save(a) }
+    func setRules(_ r: Reminder, skips: [SkipRange], until: String?) { var r = r; r.skips = skips; r.until = until; save(r) }
+    static func applySkip(_ list: [SkipRange]?, _ from: String, _ to: String, _ undo: Bool) -> [SkipRange] {
+        let old = list ?? []
+        if undo { return old.filter { !($0.from <= to && ($0.to.isEmpty ? $0.from : $0.to) >= from) } }
+        return old.contains(SkipRange(from: from, to: to)) ? old : old + [SkipRange(from: from, to: to)]
+    }
+    // Every enabled alarm skipped today already (so the page offers Undo).
+    func todaySkipped(_ today: String = Dates.today()) -> Bool {
+        let on = alarms.filter { $0.enabled == 1 }
+        return !on.isEmpty && on.allSatisfy { SkipRules.skipped(today, $0.skips, nil) }
+    }
 
     // MARK: sync
 

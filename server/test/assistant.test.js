@@ -233,24 +233,13 @@ test("a new chat starts empty, and its first message starts a new session", asyn
   assert.match(last.prompt, /You are the assistant built into Hourglass/);
 });
 
-test("common requests are answered at once, without a model, and the model hears about them", async () => {
-  const before = calls().length;
+test("every message goes to the model, even the simple ones (no instant replies)", async () => {
+  const before = (() => { try { return calls().length; } catch { return 0; } })();
   const r = await call("POST", "/api/assistant/message", { text: "set a 25 minute timer" });
-  assert.equal(r.status, 200);
-  assert.equal(r.body.quick, true);
-  const chat = (await call("GET", "/api/assistant")).body;
-  assert.equal(chat.busy, false);
-  const reply = chat.messages.at(-1);
-  assert.equal(reply.quick, true);
-  assert.match(reply.text, /Timer started for 25 minutes/);
-  assert.deepEqual(reply.tools.map((t) => t.label), ["Started a timer"]);
-  assert.equal(calls().length, before, "no opencode run");
-  const timers = await call("POST", "/api/actions/list_timers", {});
-  assert.ok(timers.body.some((t) => t.duration_s === 1500));
-  // The next model run is told what the app did on its own.
-  assert.equal((await call("POST", "/api/assistant/message", { text: "Note it down" })).status, 202);
+  assert.equal(r.status, 202);
+  assert.equal(r.body.quick, undefined);
   await waitIdle();
-  assert.match(calls().at(-1).prompt, /Earlier in this chat the app answered these itself:\nUser: set a 25 minute timer/);
+  assert.ok(calls().length > before, "the model ran");
 });
 
 test("attachments: uploaded to the Drive's Assistant folder, staged for the model, pictures on a model that sees", async () => {

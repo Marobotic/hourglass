@@ -356,3 +356,21 @@ button.it:hover .h { color: var(--accent-ink); }
 .login-submit { width: 100%; }
 .link { justify-self: center; border: 0; background: none; color: var(--muted); font: 13px var(--ui); cursor: pointer; padding: 4px; }
 .link:hover { color: var(--fg); text-decoration: underline; text-decoration-color: var(--accent); }
+
+/* The room: the one detail read on the way in. Bold, in the course colour (lifted for the dark ground), no box. */
+.room-tag { display: inline-block; flex: none; max-width: 100%; padding: 0 0 0 6px; border-left: 2px solid var(--room); color: color-mix(in srgb, var(--room) 65%, #fff); font: 700 13px/16px var(--mono, 'JetBrains Mono', monospace); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; justify-self: start; align-self: start; vertical-align: middle; }
+.room-big { display: flex; align-items: baseline; gap: 8px; margin: 10px 0 2px; color: color-mix(in srgb, var(--room) 65%, #fff); max-width: 100%; }
+.room-big small { font: 600 11px/1 var(--ui); letter-spacing: .14em; color: var(--muted, #8a8a8a); }
+.room-big b { font: 700 24px/28px var(--mono, 'JetBrains Mono', monospace); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.hero .room-big + .meta { margin-top: 14px; }
+.tl .b .b-room, .up .room-tag { margin-top: 4px; }
+.up .room-tag { margin-top: 0; }
+.blk .room-tag { margin-top: 2px; }
+.agenda-item .room-tag { align-self: center; }
+
+/* Skip rules on alarms and reminders (patch 0.5 §2) */
+.rules-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; color: var(--gold); font: 500 var(--fs-small)/18px var(--ui); }
+.rule-chip { display: inline-flex; align-items: center; gap: 4px; padding: 0 4px 0 8px; background: var(--surface3); color: var(--soft); }
+.rule-chip.until { padding-right: 8px; }
+.rule-x { border: 0; background: transparent; color: var(--muted); font: 700 15px/18px var(--ui); padding: 0 4px; cursor: pointer; }
+.rule-x:hover { color: var(--fg); }

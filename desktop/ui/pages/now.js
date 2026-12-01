@@ -2,7 +2,7 @@
 // class and what is coming this week; on the right the rest of today, running timers, next alarms and term
 // attendance. An overview, not a dashboard (REDESIGN §5 Now; NowPage.qml).
 import { h, icon, swap } from '../dom.js';
-import { noteCard, todosOf, timeline } from './parts.js';
+import { noteCard, todosOf, timeline, roomTag } from './parts.js';
 
 export default {
   mount(root, ctx) {
@@ -116,7 +116,7 @@ export default {
       const live = isLive(block);
       const o = block.parts[0];
       const when = block.date === today() ? '' : ' · ' + U.shortDate(block.date);
-      const meta = [U.range(block.start_time, block.end_time), block.location, U.lead(block.teacher)].filter(Boolean).join(' · ');
+      const meta = [U.range(block.start_time, block.end_time), U.lead(block.teacher)].filter(Boolean).join(' · ');
       const sessionNotes = block.course_id ? sessionNotesFor(block) : [];
       const marked = o.mark;
       const bar = live ? kit.progress() : null;
@@ -133,6 +133,7 @@ export default {
           marked ? kit.chip(kit.markLabel(marked), { cls: marked === 'attended' ? 'ok' : marked === 'absent' ? 'absent' : '' }) : null,
           h('span', { class: 'left tnum' })),
         h('h2', { text: block.title }),
+        roomTag(block.location, block.color, { big: true }),
         h('div', { class: 'meta', text: meta }),
         block.parts.length > 1 ? h('div', { class: 'parts', text: U.partsText(block) }) : null,
         bar,
@@ -194,7 +195,7 @@ export default {
       const from = U.addDays(today(), 1), to = U.addDays(today(), 7);
       const days = (d) => U.daysBetween(today(), d);
       const tiles = occ.filter((o) => o.date >= from && o.date <= to && o.mark !== 'off' && (o.kind === 'exam' || !o.course_id)).slice(0, 3)
-        .map((o) => ({ ic: o.kind === 'exam' ? 'flag' : 'calendar', title: o.course_id && o.title !== o.course_name ? `${o.title}` : o.title, sub: [U.shortDate(o.date), U.t(o.start_time), o.location].filter(Boolean).join(' · '), when: days(o.date) === 1 ? 'tomorrow' : `in ${days(o.date)} days`, gold: true, onclick: () => ctx.openSession(o) }));
+        .map((o) => ({ ic: o.kind === 'exam' ? 'flag' : 'calendar', title: o.course_id && o.title !== o.course_name ? `${o.title}` : o.title, sub: [U.shortDate(o.date), U.t(o.start_time)].filter(Boolean).join(' · '), room: roomTag(o.location, o.color), when: days(o.date) === 1 ? 'tomorrow' : `in ${days(o.date)} days`, gold: true, onclick: () => ctx.openSession(o) }));
       const inbox = allNotes.filter((n) => !n.course_id).map((n) => ({ n, t: todosOf(U, n.body) })).filter((x) => x.t.some((t) => !t.done));
       if (inbox.length && tiles.length < 3) {
         const x = inbox.sort((a, b) => b.n.updated_at - a.n.updated_at)[0];
@@ -205,6 +206,7 @@ export default {
       return h('div', {}, kit.section('Coming up', 'this week'),
         h('div', { class: 'upcoming' }, tiles.map((t) => h('button', { class: 'card hover up', onclick: t.onclick },
           h('span', { class: 'ibox' }, icon(t.ic)), h('span', { class: 'grow' }, h('b', { class: 'ellipsis', text: t.title }), h('small', { class: 'ellipsis', text: t.sub })),
+          t.room || null,
           h('span', { class: t.gold ? 'when gold' : 'when', text: t.when })))));
     }
 
@@ -213,8 +215,8 @@ export default {
       const later = win.slice(1);
       if (!later.length) return null;
       const items = later.map((b, i) => ({
-        time: U.t(b.start_time), color: b.color, title: b.title, next: i === 0,
-        sub: [b.parts.map((p) => U.kindLabel(p.kind)).join(' + '), b.location, `until ${U.t(b.end_time)}`].filter(Boolean).join(' · '),
+        time: U.t(b.start_time), color: b.color, title: b.title, next: i === 0, room: roomTag(b.location, b.color),
+        sub: [b.parts.map((p) => U.kindLabel(p.kind)).join(' + '), `until ${U.t(b.end_time)}`].filter(Boolean).join(' · '),
         chip: i === 0 ? h('span', { class: 'cd tnum' }, h('small', { text: 'NEXT' }), h('span', { class: 'cd-in', text: U.relative(Math.ceil((b.start_ms - state.clock) / 60000)) })) : null,
         onclick: () => ctx.openSession(b.parts[0]),
       }));

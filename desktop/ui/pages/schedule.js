@@ -2,7 +2,7 @@
 // Round 5 look: course-edged cards on the hour grid, today's column lit, the now line with its time, and (when there
 // is room) the live or next session on the right: where, who, its alarm, its attendance mark and its notes.
 import { h, icon, swap } from '../dom.js';
-import { noteCard } from './parts.js';
+import { noteCard, roomTag } from './parts.js';
 
 const HOUR = 72;     // px per hour
 const GUTTER = 72;
@@ -106,7 +106,6 @@ export default {
       const left = live ? Math.max(0, Math.ceil((o.end_ms - state.clock) / 60000)) : 0;
       const lead = alarms.find((a) => a.enabled && ((a.lead_event_id && a.lead_event_id === o.event_id) || (a.lead_course_id && a.lead_course_id === o.course_id)));
       const facts = [
-        o.location ? ['place', o.location, c?.code || ''] : null,
         o.teacher ? ['person', U.lead(o.teacher), o.teacher.includes(',') ? o.teacher.split(',').slice(1).join(',').trim() : ''] : null,
         lead ? ['bell', `Alarm ${U.clock(lead.next_at)}`, `${lead.lead_minutes} min before · rings ${U.dayOf(lead.next_at) === today() ? 'today' : U.weekdayOf(U.dayOf(lead.next_at))}${lead.skipped_at ? ' · one ring skipped' : ''}`] : null,
       ].filter(Boolean);
@@ -126,6 +125,7 @@ export default {
           h('div', { class: 'top' }, live ? kit.chip('Live', { cls: 'live' }) : kit.chip('Next', { cls: 'line' }), kit.chip(U.kindLabel(o.kind), { cls: 'line' }),
             h('span', { class: 'left tnum' }, live ? [h('b', { text: left < 60 ? String(left) : U.left(left).replace(' left', '') }), left < 60 ? 'min left' : 'left'] : 'Starts ' + U.relative(Math.ceil((o.start_ms - state.clock) / 60000)))),
           h('h2', { text: o.title }),
+          roomTag(o.location, o.color, { big: true }),
           h('div', { class: 'meta', text: `${U.shortDate(o.date)} · ${U.range(o.start_time, o.end_time)}` }),
           bar),
         facts.length ? h('div', { class: 'card raised facts' }, facts.map(([ic, t, sub]) => h('div', { class: 'fact' }, icon(ic), h('div', {}, h('b', { text: t }), sub ? h('small', { text: sub }) : null)))) : null,
@@ -141,11 +141,12 @@ export default {
       const past = state.clock > o.end_ms;
       const live = state.clock >= o.start_ms && state.clock < o.end_ms;
       const kinds = o.parts.map((p) => U.kindLabel(p.kind)).join(' + ');
-      return h('button', { class: `blk ${height < 100 ? 'short' : ''} ${height < 64 ? 'tiny' : ''} ${past ? 'past' : ''} ${live ? 'is-live' : ''} ${o.mark === 'off' ? 'off' : ''}`, style: { '--c': o.color, '--p': live ? `${((state.clock - o.start_ms) / (o.end_ms - o.start_ms)) * 100}%` : null, top: `${U.minutes(o.start_time) / 60 * HOUR + 2}px`, height: `${height - 4}px` }, onclick: () => ctx.openSession(o.parts[0]), title: `${o.title} · ${U.range(o.start_time, o.end_time)}${o.location ? ' · ' + o.location : ''}` },
+      return h('button', { class: `blk ${height < 100 ? 'short' : ''} ${height < 64 ? 'tiny' : ''} ${past ? 'past' : ''} ${live ? 'is-live' : ''} ${o.mark === 'off' ? 'off' : ''}`, style: { '--c': o.color, '--p': live ? `${((state.clock - o.start_ms) / (o.end_ms - o.start_ms)) * 100}%` : null, top: `${U.minutes(o.start_time) / 60 * HOUR + 2}px`, height: `${height - 4}px` }, onclick: () => ctx.openSession(o.parts[0]), title: `${o.title} · ${U.range(o.start_time, o.end_time)}${o.location ? ' · room ' + o.location : ''}` },
         live ? h('i', { class: 'fill' }) : null,
         height > 40 ? h('span', { class: 'tm tnum' }, h('span', { class: 'tm-range', text: U.range(o.start_time, o.end_time) }), h('span', { class: 'tm-start', text: U.t(o.start_time) })) : null,
         h('b', { text: o.title }),
-        height > 84 && (kinds || o.location) ? h('span', { class: 's' }, kinds ? h('span', { class: o.location ? 's-kind' : '', text: kinds }) : null, kinds && o.location ? h('span', { class: 's-kind', text: ' · ' }) : null, o.location ? h('span', { text: o.location }) : null) : null,
+        height > 84 && kinds ? h('span', { class: 's', text: kinds }) : null,
+        o.location && height > 40 ? roomTag(o.location, o.color) : null,
         height > 104 && o.mark ? h('span', { class: `mk ${o.mark}` }, kit.markLabel(o.mark)) : height > 104 && live ? h('span', { class: 's ink', text: U.left(Math.ceil((o.end_ms - state.clock) / 60000)) }) : null,
         height > 130 && !live && o.teacher ? h('span', { class: 's s-who', text: U.lead(o.teacher) }) : null);
     }
@@ -184,7 +185,7 @@ export default {
           const items = dayItems(list, d);
           return h('div', {}, kit.section((d === today() ? 'Today · ' : '') + U.longDate(d), items.length ? '' : 'Free'),
             h('div', { class: 'stack8' }, items.map((o) => h('button', { class: 'card hover stripe agenda-item', style: { '--c': o.color }, onclick: () => ctx.openSession(o.parts[0]) },
-              h('div', { class: 'row' }, h('b', { class: 'grow', text: U.range(o.start_time, o.end_time) }), h('b', { text: o.location || '' })),
+              h('div', { class: 'row' }, h('b', { class: 'grow', text: U.range(o.start_time, o.end_time) }), roomTag(o.location, o.color)),
               h('div', { class: 'ellipsis', style: { opacity: o.mark === 'off' ? 0.6 : 1 } }, o.title, o.mark ? h('span', { class: `mk ${o.mark}` }, '  ', kit.markLabel(o.mark)) : null),
               h('small', { class: 'muted ellipsis', text: [U.partsText(o), U.lead(o.teacher)].filter(Boolean).join('   ·   ') })))));
         })));

@@ -25,12 +25,19 @@ import { normalizeEngineError } from "./engine-errors.js";
 import { deepSeekCost, deepSeekModelPricing, deepSeekModelSupportsTools, isDeepSeekBaseUrl } from "./deepseek.js";
 import { trimToolValue } from "./assistant-stream.js";
 
+// auth: how the user connects it. "none"; "key" (an API key, saved encrypted);
+// "signin" (the server runs the provider's own CLI sign-in, see assistant.js).
 export const ENGINES = [
-  { id: "free", name: "Free", note: "opencode's free models. No key needed; slower." },
-  { id: "claude", name: "Claude subscription", note: "Your Claude Pro or Max plan: sign in with your Claude account." },
-  { id: "anthropic", name: "Anthropic", note: "Claude API key from console.anthropic.com; billed per use." },
-  { id: "openai", name: "Other API key", note: "OpenAI, OpenRouter, Gemini, Groq, or any OpenAI-compatible API." },
+  { id: "free", name: "Free", note: "opencode's free models. No key needed; slower.", auth: "none" },
+  { id: "claude", name: "Claude subscription", note: "Your Claude Pro or Max plan: sign in with your Claude account.", auth: "signin" },
+  { id: "codex", name: "ChatGPT subscription", note: "Your ChatGPT Plus or Pro plan, through Codex: sign in with your OpenAI account.", auth: "signin" },
+  { id: "agy", name: "Google Antigravity", note: "Your Google AI plan, through the Antigravity CLI: sign in with your Google account.", auth: "signin" },
+  { id: "opencode_go", name: "OpenCode Go", note: "Your OpenCode Go subscription: paste its API key.", auth: "key", key_url: "https://opencode.ai/auth", key_placeholder: "OpenCode Go API key" },
+  { id: "anthropic", name: "Anthropic", note: "Claude API key from console.anthropic.com; billed per use.", auth: "key", key_url: "https://console.anthropic.com/settings/keys", key_placeholder: "sk-ant-api…" },
+  { id: "openai", name: "Other API key", note: "OpenAI, OpenRouter, Gemini, Groq, DeepSeek, or any OpenAI-compatible API.", auth: "key" },
 ];
+// Engines that run a provider's CLI on the user's subscription (one prompt per process).
+export const CLI_ENGINES = ["claude", "codex", "agy"];
 
 // Reasoning effort a model can be asked for. "none" and "max" exist on some
 // providers but not across them; the four engines all understand these three.
@@ -39,7 +46,7 @@ export const EFFORTS = ["low", "medium", "high"];
 /** What this engine+model can be asked for; [] means it is not supported there. */
 export function effortsFor(engine, model, base_url) {
   if (engine === "openai") return isDeepSeekBaseUrl(base_url) ? [] : EFFORTS;
-  if (["free", "claude", "anthropic"].includes(engine)) return EFFORTS;
+  if (["free", "claude", "anthropic", "codex", "agy"].includes(engine)) return EFFORTS;
   return [];
 }
 
@@ -80,11 +87,11 @@ export async function listAnthropicModels({ key, base_url = "https://api.anthrop
 }
 
 export const OPENAI_PRESETS = [
-  { id: "openai", name: "OpenAI", base_url: "https://api.openai.com/v1" },
-  { id: "openrouter", name: "OpenRouter", base_url: "https://openrouter.ai/api/v1" },
-  { id: "gemini", name: "Google Gemini", base_url: "https://generativelanguage.googleapis.com/v1beta/openai" },
-  { id: "groq", name: "Groq", base_url: "https://api.groq.com/openai/v1" },
-  { id: "deepseek", name: "DeepSeek", base_url: "https://api.deepseek.com" },
+  { id: "openai", name: "OpenAI", base_url: "https://api.openai.com/v1", key_url: "https://platform.openai.com/api-keys" },
+  { id: "openrouter", name: "OpenRouter", base_url: "https://openrouter.ai/api/v1", key_url: "https://openrouter.ai/keys" },
+  { id: "gemini", name: "Google Gemini", base_url: "https://generativelanguage.googleapis.com/v1beta/openai", key_url: "https://aistudio.google.com/apikey" },
+  { id: "groq", name: "Groq", base_url: "https://api.groq.com/openai/v1", key_url: "https://console.groq.com/keys" },
+  { id: "deepseek", name: "DeepSeek", base_url: "https://api.deepseek.com", key_url: "https://platform.deepseek.com/api_keys" },
 ];
 
 const openaiModelCache = new Map();
@@ -100,10 +107,12 @@ export function engineName(engine, url) {
 // Protocol ids remain compatible with older clients; URL is part of an API engine's identity.
 export function engineEntries(view) {
   const urls = new Set([...OPENAI_PRESETS.map((p) => p.base_url), ...Object.keys(view.has_key).filter((k) => view.has_key[k] && k.startsWith("openai:")).map((k) => k.slice(7))]);
-  return [...ENGINES.filter((e) => e.id !== "openai"), ...[...urls].map((url) => ({
-    id: "openai", base_url: url, name: engineName("openai", url),
+  return [...ENGINES.filter((e) => e.id !== "openai").map((e) => ({ ...e, ...(e.auth === "key" ? { has_key: !!view.has_key[e.id] } : {}) })), ...[...urls].map((url) => ({
+    id: "openai", base_url: url, name: engineName("openai", url), auth: "key",
+    key_url: OPENAI_PRESETS.find((p) => apiUrl(p.base_url) === apiUrl(url))?.key_url || null,
+    has_key: !!view.has_key[engineSlot("openai", url)],
     note: view.has_key[engineSlot("openai", url)] ? "Key saved · select to use" : "Add an API key",
-  })), { id: "openai", base_url: "", name: "Custom API", note: "Any OpenAI-compatible API address." }];
+  })), { id: "openai", base_url: "", name: "Custom API", note: "Any OpenAI-compatible API address.", auth: "key" }];
 }
 
 const TURN_SECONDS = 120;
@@ -241,6 +250,7 @@ export function systemPrompt({ guide, instructions }) {
 How to answer:
 - Do what is asked, at once, with the tools. "Set my alarm in 1 hour", "tell me Sara's birthday", "add a lecture on Monday at 9": do it, then reply in one short sentence. The app draws a card for every alarm, timer, event and note you touch, so do not repeat the details the card shows.
 - Follow the permission mode stated for this chat. If a tool result says an action is waiting for approval, explain that plainly and do not say it is done. Fill gaps with the obvious choice: today or the next time it happens, an hour long, the label from the user's own words. Ask only when there is no sensible guess at all, and then ask one short question.
+- You have full control of the user's Hourglass data: every course, event, note, alarm, reminder, timer, clock, setting and file, with their rules and exceptions. Never say you cannot do something in Hourglass before trying the tools: if no specific tool fits, query_data and write_rows can read and change any row.
 - Never argue, lecture or explain what you are about to do. If the user corrects you, apply the correction and say it is done.
 - Never say something is done unless the tool succeeded. If a tool fails, say what went wrong in one sentence and what you will try or need.
 - The message ends with a snapshot of the user's data with ids: when it answers the question, answer from it without a tool, and use its ids instead of looking them up.
