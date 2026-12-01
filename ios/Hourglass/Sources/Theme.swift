@@ -530,35 +530,29 @@ struct BlockCard: View {
     }
 }
 
-// The room, as its own element (patch 0.5): bold monospace on a solid fill of the course colour, square corners.
-// No room: nothing. `large` is the hero version with a small ROOM caption.
+// The room: the one detail read on the way in. Bold, in the course colour lifted for the dark
+// ground, no box: a short course-colour rule on the left of the compact tag. No room: nothing.
+// `large` is the Now card's version: a small ROOM caption and bigger digits.
 struct RoomTag: View {
     let room: String?
     var color: String? = nil
     var large = false
     var body: some View {
         if let r = room?.trimmingCharacters(in: .whitespaces), !r.isEmpty {
-            let fill = color.map { Color(hex: $0) } ?? H.accent
-            let ink = RoomTag.ink(color)
+            let base = color.map { Color(hex: $0) } ?? H.accent
+            let ink = base.mix(with: .white, by: 0.35)
             if large {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("ROOM").font(H.ui(11, .bold)).tracking(1.5).foregroundStyle(ink.opacity(0.75))
-                    Text(r).font(.custom("JetBrainsMono-Bold", fixedSize: 30)).monospacedDigit().foregroundStyle(ink).lineLimit(1).minimumScaleFactor(0.5)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("ROOM").font(H.ui(11, .semibold)).tracking(1.5).foregroundStyle(H.muted)
+                    Text(r).font(.custom("JetBrainsMono-Bold", fixedSize: 22)).monospacedDigit().foregroundStyle(ink).lineLimit(1).minimumScaleFactor(0.6)
                 }
-                .padding(.horizontal, 14).padding(.vertical, 10)
-                .background(fill)
             } else {
-                Text(r).font(.custom("JetBrainsMono-Bold", fixedSize: 13)).monospacedDigit().foregroundStyle(ink).lineLimit(1)
-                    .padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(fill)
+                HStack(spacing: 6) {
+                    Rectangle().fill(base).frame(width: 2)
+                    Text(r).font(.custom("JetBrainsMono-Bold", fixedSize: 13)).monospacedDigit().foregroundStyle(ink).lineLimit(1)
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-    // Dark text on a light course colour (gold, sand), white on a dark one.
-    static func ink(_ hex: String?) -> Color {
-        let h = (hex ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-        guard h.count == 6, let v = Int(h, radix: 16) else { return .white }
-        let r = Double((v >> 16) & 0xFF), g = Double((v >> 8) & 0xFF), b = Double(v & 0xFF)
-        return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? Color(hex: "#121212") : .white
     }
 }

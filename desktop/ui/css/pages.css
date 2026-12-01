@@ -357,18 +357,16 @@ button.it:hover .h { color: var(--accent-ink); }
 .link { justify-self: center; border: 0; background: none; color: var(--muted); font: 13px var(--ui); cursor: pointer; padding: 4px; }
 .link:hover { color: var(--fg); text-decoration: underline; text-decoration-color: var(--accent); }
 
-/* The room (patch 0.5 §1): its own element, solid course colour, square, tabular digits. */
-.room-tag { display: inline-block; flex: none; max-width: 100%; padding: 2px 7px; border-radius: 0; background: var(--room); color: var(--room-ink); font: 700 var(--fs-small)/16px var(--mono, 'JetBrains Mono', monospace); font-variant-numeric: tabular-nums; letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; align-self: start; }
-.room-big { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 16px; padding: 10px 18px 12px; border-radius: 0; background: var(--room); color: var(--room-ink); max-width: 100%; }
-.room-big small { font: 700 11px/1 var(--ui); letter-spacing: .16em; opacity: .8; }
-.room-big b { font: 700 44px/48px var(--mono, 'JetBrains Mono', monospace); font-variant-numeric: tabular-nums; letter-spacing: -.5px; overflow-wrap: anywhere; }
+/* The room: the one detail read on the way in. Bold, in the course colour (lifted for the dark ground), no box. */
+.room-tag { display: inline-block; flex: none; max-width: 100%; padding: 0 0 0 6px; border-left: 2px solid var(--room); color: color-mix(in srgb, var(--room) 65%, #fff); font: 700 13px/16px var(--mono, 'JetBrains Mono', monospace); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; justify-self: start; align-self: start; vertical-align: middle; }
+.room-big { display: flex; align-items: baseline; gap: 8px; margin: 10px 0 2px; color: color-mix(in srgb, var(--room) 65%, #fff); max-width: 100%; }
+.room-big small { font: 600 11px/1 var(--ui); letter-spacing: .14em; color: var(--muted, #8a8a8a); }
+.room-big b { font: 700 24px/28px var(--mono, 'JetBrains Mono', monospace); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .hero .room-big + .meta { margin-top: 14px; }
 .tl .b .b-room, .up .room-tag { margin-top: 4px; }
 .up .room-tag { margin-top: 0; }
 .blk .room-tag { margin-top: 2px; }
 .agenda-item .room-tag { align-self: center; }
-.rail-hero .room-big b { font-size: 34px; line-height: 38px; }
-@container page (max-width: 700px) { .room-big b { font-size: 32px; line-height: 36px; } }
 
 /* Skip rules on alarms and reminders (patch 0.5 §2) */
 .rules-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; color: var(--gold); font: 500 var(--fs-small)/18px var(--ui); }
