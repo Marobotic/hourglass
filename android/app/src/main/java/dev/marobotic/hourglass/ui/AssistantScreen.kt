@@ -406,15 +406,15 @@ fun AssistantScreen(nav: Nav, inTab: Boolean = false) {
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().height(56.dp).padding(start = if (inTab) 16.dp else 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (!inTab) IconButton({ nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = HColors.fg) }
-                T("✦", 18, HColors.accentInk)
-                Spacer(Modifier.width(10.dp))
+                if (inTab) Spacer(Modifier.width(0.dp)) else Spacer(Modifier.width(4.dp))
                 Column(Modifier.weight(1f).clickable { settingsOpen = true }) {
-                    T("Assistant", 15, bold = true)
-                    T(engineLabel(chat), 11, HColors.muted, maxLines = 1)
+                    T("Assistant", 18, bold = true, maxLines = 1)
+                    T(engineLabel(chat), 12, HColors.muted, maxLines = 1)
                 }
                 val st = when { !enabled -> "off"; serverBusy -> "working"; queue.isNotEmpty() -> "queued"; quota != null -> "limit"; else -> "idle" }
                 val stInk = when (st) { "working" -> HColors.accentInk; "queued", "limit" -> HColors.gold; else -> HColors.faint }
-                T(st, 11, stInk, modifier = Modifier.border(1.dp, if (st == "working") HColors.accent.copy(alpha = 0.6f) else HColors.border).padding(horizontal = 8.dp, vertical = 3.dp))
+                // The state tag (round 5): hidden while idle; WORKING in red, QUEUED and LIMIT in gold, OFF muted.
+                if (st != "idle") Chip(st, stInk)
                 IconButton({ repo.assistant("POST", "/new") { _, _ -> pending = null; load() } }, enabled = shown.isNotEmpty() && !busy) {
                     Icon(Icons.Outlined.Add, "New chat", tint = if (shown.isNotEmpty() && !busy) HColors.muted else HColors.faint)
                 }
@@ -500,7 +500,7 @@ fun AssistantScreen(nav: Nav, inTab: Boolean = false) {
                 input, { input = it },
                 Modifier.weight(1f).heightIn(min = 42.dp, max = 160.dp).padding(horizontal = 4.dp, vertical = 10.dp),
                 enabled = enabled,
-                textStyle = TextStyle(color = HColors.fg, fontFamily = Mono, fontSize = 15.sp, lineHeight = 21.sp),
+                textStyle = TextStyle(color = HColors.fg, fontFamily = UiFont, fontSize = 15.sp, lineHeight = 21.sp),
                 cursorBrush = SolidColor(HColors.accent),
                 decorationBox = { inner -> if (input.isEmpty()) T(if (!enabled) "The assistant is off" else if (serverBusy) (if (direct) "Steer the running answer…" else "Queue a message for after this reply…") else "Ask Hourglass…", 15, HColors.faint); inner() },
             )
@@ -567,7 +567,7 @@ internal fun AssistantSnapshotScreen(repo: dev.marobotic.hourglass.data.Repo, va
     Column(Modifier.fillMaxSize().background(HColors.bg).statusBarsPadding().navigationBarsPadding()) {
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                T("✦", 18, HColors.accentInk)
+                Spark(size = 18.dp, still = true)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) { T("Assistant", 15, bold = true); T("Claude plan · Haiku 5.5 · medium", 11, HColors.muted, maxLines = 1) }
                 val st = if (variant == "streaming") "working" else "idle"
@@ -631,7 +631,7 @@ private fun Working(busy: Boolean, current: JSONObject?, now: Long, showSteps: B
                 if (elapsed.isNotBlank()) { Spacer(Modifier.width(8.dp)); T(elapsed, 12, HColors.faint) }
                 if (current != null) {
                     Spacer(Modifier.width(12.dp))
-                    T((if (showSteps) "▴" else "▾") + " What it's doing", 12, HColors.faint, modifier = Modifier.clickable(onClick = onToggle))
+                    Row(Modifier.clickable(onClick = onToggle), verticalAlignment = Alignment.CenterVertically) { Caret(if (showSteps) 'u' else 'd'); T(" What it's doing", 12, HColors.faint) }
                 }
             }
             if (showSteps && current != null) StepList(current.optJSONArray("steps").list())
@@ -681,7 +681,7 @@ private fun Message(m: JSONObject, opener: FileOpener, now: Long, stepsShown: Bo
                 val span = if (thinking.size > 1) thinking.last().optLong("at") - thinking.first().optLong("at") else 0L
                 val caption = pastAssistantStatus(statusWord) + if (span >= 1000) " for ${assistantElapsed(span)}" else ""
                 Row(Modifier.clickable(onClick = onToggleSteps).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    T((if (stepsShown) "▾ " else "▸ ") + caption, 12, HColors.muted)
+                    Caret(if (stepsShown) 'd' else 'r', HColors.muted); Spacer(Modifier.width(2.dp)); T(caption, 12, HColors.muted)
                 }
                 AnimatedVisibility(stepsShown, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) { StepList(thinking) }
             }
@@ -723,13 +723,13 @@ private fun AssistantComposerChips(engine: String, mode: String, onModel: () -> 
         }
         Row(Modifier.clickable(onClick = onModel).padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             T(engine.substringAfter(" · ", engine), 11, HColors.muted, maxLines = 1)
-            T(" ⌄", 12, HColors.faint)
+            Caret('d')
         }
         Box(Modifier.width(1.dp).height(16.dp).background(HColors.border))
         Box {
             Row(Modifier.clickable { menu = true }.padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 T(mode.replaceFirstChar { it.uppercase() }, 11, modeInk, maxLines = 1)
-                T(" ⌄", 12, HColors.faint)
+                Caret('d')
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = HColors.surface, shape = RectangleShape) {
                 listOf("ask" to "Every change waits for approval", "auto" to "Only risky actions wait", "plan" to "Read only: nothing changes", "dangerous" to "Changes apply immediately").forEach { (value, detail) ->

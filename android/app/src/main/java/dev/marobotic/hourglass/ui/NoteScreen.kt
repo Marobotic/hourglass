@@ -1,5 +1,12 @@
 package dev.marobotic.hourglass.ui
 
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.size
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -141,24 +148,51 @@ fun NoteScreen(nav: Nav, id: String, version: Int) {
     DisposableEffect(id) { onDispose { save() } }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        // The note's bar (round 5 phone): back, the course picker, Saved, pin and ⋯ (versions, delete).
+        Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ save(); nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = HColors.fg) }
-            Grow()
-            T(uploading ?: if (dirty) "Edited" else "Saved", 11, if (uploading != null) HColors.gold else HColors.faint)
-            IconButton({ repo.updateNote(id, mapOf("pinned" to if (live.optInt("pinned") == 1) 0 else 1)) }) {
-                Icon(Icons.Outlined.PushPin, "Pin", tint = if (live.optInt("pinned") == 1) HColors.gold else HColors.muted)
-            }
-            IconButton({
-                nav.sheets.confirm = Triple("Delete note?", "\"${title.ifBlank { "Untitled" }}\" will be removed from every device.") { dirty = false; repo.deleteNote(id); nav.pop() }
-            }) { Icon(Icons.Outlined.Delete, "Delete", tint = HColors.muted) }
             Box {
-                IconButton({ menu = true }) { Icon(Icons.Outlined.MoreVert, "More", tint = HColors.muted) }
-                DropdownMenu(menu, { menu = false }, containerColor = HColors.surface) {
+                var pick by remember { mutableStateOf(false) }
+                val c = repo.course(live.str("course_id"))
+                Row(Modifier.height(36.dp).background(HColors.surface2).border(1.dp, HColors.border2).clickable { pick = true }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).background(c?.let { hex(it.optString("color")) } ?: HColors.faint))
+                    Spacer(Modifier.width(8.dp))
+                    T(c?.optString("name") ?: "No course", 14, bold = true, maxLines = 1, modifier = Modifier.widthIn(max = 150.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Outlined.KeyboardArrowDown, "Course", tint = HColors.muted, modifier = Modifier.size(18.dp))
+                }
+                DropdownMenu(pick, { pick = false }, containerColor = HColors.surface3, shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp)) {
+                    val options = listOf<Pair<String, org.json.JSONObject?>>("No course" to null) + repo.courses().map { it.optString("name") to it }
+                    for ((label, oc) in options) DropdownMenuItem(
+                        text = { T(label, 14, bold = oc?.optString("id") == live.str("course_id")) },
+                        leadingIcon = { Box(Modifier.size(8.dp).background(oc?.let { hex(it.optString("color")) } ?: HColors.faint)) },
+                        onClick = { pick = false; save(); repo.updateNote(id, mapOf("course_id" to oc?.optString("id"))) },
+                    )
+                }
+            }
+            Grow()
+            if (uploading == null && !dirty) Icon(Icons.Outlined.Check, null, tint = HColors.faint, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(4.dp))
+            T(uploading ?: if (dirty) "Edited" else "Saved", 12, if (uploading != null) HColors.gold else HColors.faint, maxLines = 1, modifier = Modifier.widthIn(max = 120.dp))
+            IconButton({ repo.updateNote(id, mapOf("pinned" to if (live.optInt("pinned") == 1) 0 else 1)) }) {
+                Icon(Icons.Outlined.PushPin, if (live.optInt("pinned") == 1) "Unpin" else "Pin", tint = if (live.optInt("pinned") == 1) HColors.gold else HColors.muted, modifier = Modifier.size(20.dp))
+            }
+            Box {
+                IconButton({ menu = true }) { Icon(Icons.Outlined.MoreHoriz, "More", tint = HColors.muted) }
+                DropdownMenu(menu, { menu = false }, containerColor = HColors.surface3, shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp)) {
                     DropdownMenuItem(
                         text = { T("Versions" + if (versions.isEmpty()) "  (none yet)" else "  (${versions.size})", 14) },
                         leadingIcon = { Icon(Icons.Outlined.History, null, tint = HColors.muted) },
                         enabled = versions.isNotEmpty(),
                         onClick = { menu = false; save(); showVersions = true },
+                    )
+                    DropdownMenuItem(
+                        text = { T("Delete note", 14, HColors.accentInk) },
+                        leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = HColors.accentInk) },
+                        onClick = {
+                            menu = false
+                            nav.sheets.confirm = Triple("Delete note?", "\"${title.ifBlank { "Untitled" }}\" will be removed from every device.") { dirty = false; repo.deleteNote(id); nav.pop() }
+                        },
                     )
                 }
             }
@@ -171,39 +205,55 @@ fun NoteScreen(nav: Nav, id: String, version: Int) {
                 title = v.optString("title"); reload(v.optString("body")); dirty = false
             }
         }
-        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-            // Which course and day this note belongs to; changes save at once.
-            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
-                val options = listOf<Pair<String, String?>>("No course" to null) + repo.courses().map { (it.optString("name")) to it.optString("id") }
-                items(options.size) { i ->
-                    val (label, cid) = options[i]
-                    val on = cid == live.str("course_id")
-                    T(label, 13, if (on) HColors.fg else HColors.muted, bold = on, modifier = Modifier.clip(RectangleShape)
-                        .background(if (on) HColors.surface2 else Color.Transparent)
-                        .clickable { save(); repo.updateNote(id, mapOf("course_id" to cid)) }.padding(horizontal = 10.dp, vertical = 6.dp))
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
+            // TUE 6 OCT · LECTURE 08:00 · LIVE: the day (tap it to change it) and the class it was taken in.
+            var picking by remember { mutableStateOf(false) }
+            val day = live.str("session_date")
+            val occ = remember(day, live.str("course_id"), live.str("event_id"), version) {
+                day?.let { d -> runCatching { java.time.LocalDate.parse(d) }.getOrNull() }?.let { d ->
+                    repo.occurrences(d, d).firstOrNull { o -> (live.str("event_id") != null && o.eventId == live.str("event_id")) || (live.str("event_id") == null && o.courseId != null && o.courseId == live.str("course_id")) }
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            DateField(live.str("session_date"), { save(); repo.updateNote(id, mapOf("session_date" to it)) }, "DATE", Modifier.fillMaxWidth(), clearable = true)
+            val nowMs = System.currentTimeMillis()
+            Row(Modifier.padding(top = 8.dp).clickable { picking = true }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Caps(day?.let { runCatching { Dates.short(it) }.getOrDefault(it) } ?: "No date", HColors.muted)
+                occ?.let { o ->
+                    Caps(" · ${kindLabel(o.kind)} ${Dates.t(o.startTime)}", HColors.muted)
+                    if (nowMs >= o.startMs && nowMs < o.endMs) Caps(" · Live", HColors.accentInk)
+                }
+            }
+            if (picking) DatePick(day, clearable = true, onDismiss = { picking = false }) { save(); repo.updateNote(id, mapOf("session_date" to it)) }
             NoteTextSelection {
                 BasicTextField(
-                    title, { title = it; dirty = true }, Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    textStyle = TextStyle(color = HColors.fg, fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 26.sp),
-                    cursorBrush = SolidColor(HColors.accent), singleLine = true,
-                    decorationBox = { inner -> if (title.isEmpty()) T("Title", 26, HColors.faint, bold = true); inner() },
+                    title, { title = it; dirty = true }, Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp),
+                    textStyle = TextStyle(color = HColors.fg, fontFamily = UiFont, fontWeight = FontWeight.Bold, fontSize = 28.sp, lineHeight = 34.sp),
+                    cursorBrush = SolidColor(HColors.accent),
+                    decorationBox = { inner -> if (title.isEmpty()) T("Title", 28, HColors.faint, bold = true); inner() },
                 )
             }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(HColors.border))
-            NoteToolbar(focused, tick, { edited() }, onPicture = { pickPictures.launch("image/*") }, onFile = { pickFiles.launch(arrayOf("*/*")) })
-            Box(Modifier.fillMaxWidth().height(1.dp).background(HColors.border))
-            Spacer(Modifier.height(10.dp))
+            // How far the to-dos are: "2 of 4 done" and a thin red line.
+            val todos = remember(body) { NoteFormat.parse(body).filter { it.kind == "todo" } }
+            if (todos.isNotEmpty()) {
+                val done = todos.count { it.checked }
+                val frac by androidx.compose.animation.core.animateFloatAsState(done.toFloat() / todos.size, HMotion.meter(), label = "todo-progress")
+                Row(Modifier.padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    T("$done of ${todos.size} done", 12, HColors.muted, tnum = true)
+                    Spacer(Modifier.width(10.dp))
+                    Box(Modifier.weight(1f).height(3.dp).background(HColors.surface4)) { Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(HColors.accent)) }
+                }
+            } else Spacer(Modifier.height(6.dp))
             RichNoteBody(
                 blocks, repo, opener,
                 onEdited = { edited() },
                 onFocused = { focused = it; tick++ },
                 onRemoveFile = { removeFile(it) },
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 40.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 40.dp),
             )
+        }
+        // The toolbar at the bottom, over the keyboard when it is open.
+        Box(Modifier.fillMaxWidth().height(1.dp).background(HColors.border))
+        Box(Modifier.fillMaxWidth().background(HColors.surface).padding(horizontal = 8.dp)) {
+            NoteToolbar(focused, tick, { edited() }, onPicture = { pickPictures.launch("image/*") }, onFile = { pickFiles.launch(arrayOf("*/*")) })
         }
     }
 }

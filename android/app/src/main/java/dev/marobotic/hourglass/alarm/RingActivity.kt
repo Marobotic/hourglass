@@ -52,7 +52,7 @@ import dev.marobotic.hourglass.core.Dates
 import dev.marobotic.hourglass.ui.HButton
 import dev.marobotic.hourglass.ui.HColors
 import dev.marobotic.hourglass.ui.HourglassTheme
-import dev.marobotic.hourglass.ui.Mono
+import dev.marobotic.hourglass.ui.UiFont
 import dev.marobotic.hourglass.ui.PixelLogo
 import kotlinx.coroutines.delay
 
@@ -100,11 +100,11 @@ private fun RingScreen(label: String, kind: String, onSnooze: () -> Unit, onDism
     ) {
         PixelLogo(cell = 10.dp, modifier = Modifier.rotate(wobble))
         Spacer(Modifier.height(28.dp))
-        Text(if (kind == "timer") "TIME'S UP" else "ALARM", color = HColors.accent, fontFamily = Mono, fontWeight = FontWeight.Bold, letterSpacing = 3.sp, fontSize = 13.sp)
+        Text(if (kind == "timer") "TIME'S UP" else "ALARM", color = HColors.accent, fontFamily = UiFont, fontWeight = FontWeight.Bold, letterSpacing = 3.sp, fontSize = 13.sp)
         Spacer(Modifier.height(10.dp))
-        Text(label, color = HColors.fg, fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 28.sp, textAlign = TextAlign.Center)
+        Text(label, color = HColors.fg, fontFamily = UiFont, fontWeight = FontWeight.Bold, fontSize = 28.sp, textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))
-        Text(Dates.clock(now, java.time.ZoneId.systemDefault()), color = HColors.muted, fontFamily = Mono, fontSize = 18.sp)
+        Text(Dates.clock(now, java.time.ZoneId.systemDefault()), color = HColors.muted, fontFamily = UiFont, fontSize = 18.sp)
         Spacer(Modifier.height(48.dp))
         // A tap snoozes; turning it off takes a 2-second hold, which a
         // half-asleep tap does not do.
@@ -139,6 +139,6 @@ private fun HoldToDismiss(modifier: Modifier, onDone: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.align(Alignment.CenterStart).fillMaxHeight().fillMaxWidth(progress.value).background(HColors.accent.copy(alpha = 0.35f)))
-        Text(if (hint) "Keep holding to dismiss" else "Hold to dismiss", color = HColors.fg, fontFamily = Mono, fontSize = 14.sp)
+        Text(if (hint) "Keep holding to dismiss" else "Hold to dismiss", color = HColors.fg, fontFamily = UiFont, fontSize = 14.sp)
     }
 }

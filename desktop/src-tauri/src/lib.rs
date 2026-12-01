@@ -95,6 +95,64 @@ fn show(app: &tauri::AppHandle) {
     }
 }
 
+// Opening Hourglass from the menu while it already runs: the new start exits and hands its arguments over,
+// and the launcher puts its activation token among them (--activation-token; XDG_ACTIVATION_TOKEN on Wayland,
+// DESKTOP_STARTUP_ID on X11). Without that token KWin's focus-stealing prevention ignores the request, so a
+// minimized window stays minimized. GDK uses the token for the next focus request, which show() makes.
+#[cfg(target_os = "linux")]
+fn take_activation_token(app: &tauri::AppHandle, token: &str) {
+    use gtk::glib::translate::ToGlibPtr;
+    use gtk::prelude::{GtkWindowExt, ObjectExt, WidgetExt};
+    extern "C" {
+        fn gdk_wayland_display_set_startup_notification_id(display: *mut gtk::gdk::ffi::GdkDisplay, startup_id: *const std::os::raw::c_char);
+    }
+    let Some(w) = app.get_webview_window("main") else { return };
+    let Ok(gw) = w.gtk_window() else { return };
+    let display = gw.display();
+    if display.type_().name() == "GdkWaylandDisplay" {
+        let Ok(id) = std::ffi::CString::new(token) else { return };
+        // SAFETY: a live GdkWaylandDisplay and a NUL-terminated string that GDK copies.
+        unsafe { gdk_wayland_display_set_startup_notification_id(display.to_glib_none().0, id.as_ptr()) };
+    } else {
+        gw.set_startup_id(token);
+    }
+}
+
+// If the page's web process dies, WebKit leaves an empty (black) window. The first time, Hourglass starts
+// again with WebKit's DMA-BUF renderer off: on NVIDIA, once the driver can no longer hand out GPU channels
+// (kernel log "KernelChannelGroupApi alloc RPC ... failed"), every new web process crashes in
+// libnvidia-eglcore when that renderer starts, while the other renderer still draws (WebKitGTK 2.54, driver
+// 620). The renderer is picked when WebKit starts, so changing it needs a fresh process. After that, the page
+// is loaded again, at most three times a minute, so a page that cannot run doesn't restart forever.
+#[cfg(target_os = "linux")]
+fn keep_page_alive(window: &tauri::WebviewWindow) {
+    let app = window.app_handle().clone();
+    let win = window.clone();
+    let _ = window.with_webview(move |webview| {
+        use webkit2gtk::WebViewExt;
+        let deaths = std::rc::Rc::new(std::cell::RefCell::new(Vec::<std::time::Instant>::new()));
+        webview.inner().connect_web_process_terminated(move |view, reason| {
+            if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+                eprintln!("hourglass: the page's web process ended ({reason:?}); starting again without WebKit's DMA-BUF renderer");
+                std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+                // Same arguments, except that a window already on screen comes back on screen.
+                let visible = win.is_visible().unwrap_or(false);
+                let args: Vec<String> = std::env::args().skip(1).filter(|a| !(visible && a == "--hidden")).collect();
+                app.cleanup_before_exit(); // lets go of the single-instance name first
+                if let Ok(exe) = std::env::current_exe() {
+                    let _ = Command::new(exe).args(args).spawn();
+                }
+                std::process::exit(0);
+            }
+            let mut d = deaths.borrow_mut();
+            d.retain(|t| t.elapsed() < Duration::from_secs(60));
+            d.push(std::time::Instant::now());
+            eprintln!("hourglass: the page's web process ended ({reason:?}); {}", if d.len() <= 3 { "loading it again" } else { "giving up" });
+            if d.len() <= 3 { view.reload(); }
+        });
+    });
+}
+
 #[tauri::command]
 fn boot(state: tauri::State<'_, Boot>) -> Boot { state.inner().clone() }
 
@@ -109,12 +167,28 @@ pub fn run() {
     let boot_state = Boot { port, token: token.clone(), started_service, dev: arg("--dev"), hidden: flag("--hidden") };
     // Handed to the page before its scripts run, so it draws without a round trip to ask for it.
     let boot_script = format!("window.__HG_BOOT = {};", serde_json::to_string(&boot_state).unwrap_or_else(|_| "null".into()));
+    #[cfg(target_os = "linux")]
+    let show_when_loaded = !boot_state.hidden;
+    #[cfg(target_os = "linux")]
+    let shown_once = std::sync::atomic::AtomicBool::new(false);
 
     tauri::Builder::default()
         // Another start (the Start menu, the service) shows this window; the service's
         // --hidden warm-up start leaves it in the tray.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if !args.iter().any(|a| a == "--hidden") { show(app); }
+            if args.iter().any(|a| a == "--hidden") { return; }
+            #[cfg(target_os = "linux")]
+            {
+                let token = args.iter().position(|a| a == "--activation-token").and_then(|i| args.get(i + 1)).filter(|t| !t.is_empty()).cloned();
+                let handle = app.clone();
+                // GTK work belongs on the main thread; the hand-over arrives on the plugin's own.
+                let _ = app.run_on_main_thread(move || {
+                    if let Some(t) = token { take_activation_token(&handle, &t); }
+                    show(&handle);
+                });
+            }
+            #[cfg(not(target_os = "linux"))]
+            show(app);
         }))
         // Size and place come back; whether it was showing does not (the page shows it once drawn).
         .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(StateFlags::all() & !StateFlags::VISIBLE).build())
@@ -123,15 +197,32 @@ pub fn run() {
         .manage(boot_state)
         .invoke_handler(tauri::generate_handler![boot, show_window])
         .setup(move |app| {
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Hourglass")
+                // No native title bar: the page draws its own minimize / maximize / close (ui/window.js).
+                .decorations(false)
                 .inner_size(1240.0, 820.0)
                 .min_inner_size(720.0, 520.0)
                 .background_color(Color(18, 18, 18, 255))
                 .visible(false)
                 .additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection")
-                .initialization_script(&boot_script)
-                .build()?;
+                .initialization_script(&boot_script);
+            // WebKitGTK runs no animation frames for a window that has never been mapped, so the page's own
+            // "show me once drawn" (a requestAnimationFrame in app.js) can wait forever and Hourglass never
+            // appears. On Linux the window shows itself when the page first finishes loading instead; the
+            // --hidden warm-up start still stays in the tray, and later reloads don't pop it up.
+            #[cfg(target_os = "linux")]
+            let builder = builder.on_page_load(move |window, payload| {
+                if show_when_loaded
+                    && payload.event() == tauri::webview::PageLoadEvent::Finished
+                    && !shown_once.swap(true, std::sync::atomic::Ordering::SeqCst)
+                {
+                    show(window.app_handle());
+                }
+            });
+            let _window = builder.build()?;
+            #[cfg(target_os = "linux")]
+            keep_page_alive(&_window);
             let show_item = MenuItem::with_id(app, "show", "Show Hourglass", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit Hourglass", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_item, &quit_item])?;

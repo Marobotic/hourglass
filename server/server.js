@@ -208,10 +208,11 @@ async function who(req) {
 // Sign-in goes to the Jukebox server: same accounts, same sessions.
 // Forgot and reset (a link by email) go there too.
 async function proxyAuth(req, res, path) {
-  const body = await readRaw(req, 4096);
+  const body = await readRaw(req, 16384);   // a reCAPTCHA token rides along
   const r = await fetch(maroUrl + path, {
     method: "POST",
-    headers: { "content-type": "application/json", ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}) },
+    // the browser's origin and address go through: the account server checks reCAPTCHA and limits by them
+    headers: { "content-type": "application/json", ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}), ...(req.headers.origin ? { origin: String(req.headers.origin) } : {}), "x-real-ip": String(req.headers["x-real-ip"] || req.socket.remoteAddress || "") },
     body: body.length ? body : undefined,
     signal: AbortSignal.timeout(15000),
   });

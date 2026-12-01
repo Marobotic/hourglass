@@ -3,7 +3,7 @@
 // reply streams, one terminal-style line per tool, the live status line, the composer, and the model/effort/mode
 // footer. Everything AssistantPage.qml did is here: queue and steer, retry / edit / undo, plan mode, attachments,
 // pasted pictures, Drive files, lightbox, copy / quote, code copy, drafts, suggestions, settings and usage.
-import { h, icon, logo, swap, debounce } from '../dom.js';
+import { h, icon, logo, spark, swap, debounce } from '../dom.js';
 import { renderMarkdown } from '../chat/md.js';
 import { pickStatusWord, pastTense } from '../chat/status-words.js';
 import { openStream } from '../chat/stream.js';
@@ -37,15 +37,13 @@ export default {
     const ui = { tools: new Set(), steps: new Set(), words: new Map() };
 
     // ---- header ----
-    const subEl = h('small', { class: 'ch-sub' });
+    const subEl = h('span', { class: 'ctx ch-sub' });
     const numsEl = h('button', { class: 'ch-nums', title: 'Usage', onclick: () => usageSheet() });
     const stateEl = h('span', { class: 'ch-state' });
-    const head = h('div', { class: 'chat-head' },
-      h('span', { class: 'ch-glyph', text: '✦' }),
-      h('div', { class: 'col ch-who' }, h('b', { text: 'Assistant' }), subEl),
-      h('span', { class: 'grow' }), numsEl, stateEl,
-      kit.btn('New chat', () => newChat(), { kind: 'subtle', icon: 'plus', compact: true, title: 'New chat (Ctrl+N)' }),
-      kit.btn('', (e) => headMenu(e.currentTarget), { kind: 'subtle', icon: 'more', compact: true, title: 'More' }));
+    const head = ctx.head({ title: 'Assistant', mid: [stateEl], acts: [numsEl,
+      kit.btn('New chat', () => newChat(), { icon: 'plus', title: 'New chat (Ctrl+N)' }),
+      kit.btn('', (e) => headMenu(e.currentTarget), { kind: 'subtle', icon: 'more', title: 'More' })] });
+    head.insertBefore(subEl, head.querySelector('.mid'));
 
     // ---- transcript ----
     const msgs = h('div', { class: 'msgs selectable' });
@@ -68,8 +66,9 @@ export default {
     const foot = h('div', { class: 'composer-foot' }, engineLine, modeNote, h('span', { class: 'grow' }), modelChip, h('span', { class: 'mode-slot' }, modeChip));
     const wrap = h('div', { class: 'composer-wrap' }, editBar, statusEl, composer, foot);
 
-    const chatEl = h('div', { class: 'chat' }, head, h('div', { class: 'msgs-wrap' }, msgs, toBottom), quotaEl, wrap);
-    root.append(h('div', { class: 'page flush' }, chatEl));
+    const chatEl = h('div', { class: 'chat' }, h('div', { class: 'msgs-wrap' }, msgs, toBottom), quotaEl, wrap);
+    const railEl = h('aside', { class: 'chat-rail' });
+    root.append(head, h('div', { class: 'page flush chat-page' }, h('div', { class: 'chat-split' }, chatEl, railEl)));
 
     // ---- helpers ----
     const busy = () => sending || !!chat.busy || pending !== '' || (chat.queue || []).length > 0;
@@ -339,17 +338,17 @@ export default {
       const el = h('div', { class: `tool ${st}` });
       const summary = toolSummary(t);
       el.append(h('div', { class: 'tline', onclick: () => { ui.tools.has(key) ? ui.tools.delete(key) : ui.tools.add(key); redrawMessage(mid); } },
-        h('span', { class: `tdot ${st}`, text: st === 'run' ? '●' : st === 'ok' ? '✓' : '✕' }),
+        h('span', { class: `tdot ${st}` }, st === 'run' ? null : icon(st === 'ok' ? 'check' : 'x', 'gl')),
         h('span', { class: 'tname', text: t.label || t.tool || 'Tool' }),
         summary ? h('span', { class: 'tsum', text: summary }) : null,
         t.duration_ms != null && st !== 'run' ? h('span', { class: 'tms', text: t.duration_ms >= 1000 ? (t.duration_ms / 1000).toFixed(1) + 's' : t.duration_ms + 'ms' }) : null));
-      if (t.diff && (t.diff.added || t.diff.removed)) el.append(h('div', { class: 'tresult', text: `⎿ +${t.diff.added || 0} −${t.diff.removed || 0} lines` }));
-      else if (st === 'err' && t.output) el.append(h('div', { class: 'tresult err', text: '⎿ ' + oneLine(t.output) }));
+      if (t.diff && (t.diff.added || t.diff.removed)) el.append(h('div', { class: 'tresult' }, icon('corner', 'gl'), ` +${t.diff.added || 0} −${t.diff.removed || 0} lines`));
+      else if (st === 'err' && t.output) el.append(h('div', { class: 'tresult err' }, icon('corner', 'gl'), ' ' + oneLine(t.output)));
       if (ui.tools.has(key)) {
         el.append(h('div', { class: 'tbody' },
           t.input ? [h('b', { text: 'Input' }), h('pre', { text: pretty(t.input) })] : null,
           st === 'run' ? [h('b', { text: '…' }), h('pre', { text: 'Running…' })] : t.output ? [h('b', { text: st === 'err' ? 'Error' : 'Output' }), h('pre', { text: pretty(t.output) })] : null,
-          t.diff?.lines?.length ? [h('b', { text: 'Changes' }), h('div', { class: 'diff' }, t.diff.lines.map((l) => h('div', { class: `dl ${l.op}`, text: l.op === 'skip' ? `⋯ ${l.count} lines the same` : (l.op === 'add' ? '+ ' : l.op === 'del' ? '− ' : '  ') + l.text })))] : null));
+          t.diff?.lines?.length ? [h('b', { text: 'Changes' }), h('div', { class: 'diff' }, t.diff.lines.map((l) => l.op === 'skip' ? h('div', { class: 'dl skip' }, icon('more', 'gl'), ` ${l.count} lines the same`) : h('div', { class: `dl ${l.op}`, text: (l.op === 'add' ? '+ ' : l.op === 'del' ? '− ' : '  ') + l.text })))] : null));
       }
       return el;
     }
@@ -411,7 +410,7 @@ export default {
         const open = ui.steps.has(m.id);
         el.append(h('div', { class: 'think' },
           h('button', { class: 'think-head', onclick: () => { open ? ui.steps.delete(m.id) : ui.steps.add(m.id); redrawMessage(m.id); } },
-            h('span', { text: open ? '▾' : '▸' }), running && !m.text ? `${wordFor(m.id)}…` : `${pastTense(wordFor(m.id))}${stepsDur >= 1000 ? ' for ' + elapsed(stepsDur) : ''}`),
+            icon(open ? 'down' : 'right', 'gl'), running && !m.text ? `${wordFor(m.id)}…` : `${pastTense(wordFor(m.id))}${stepsDur >= 1000 ? ' for ' + elapsed(stepsDur) : ''}`),
           open ? h('div', { class: 'think-body' }, allSteps.map((s) => h('div', { text: s.text.replace(/^Thinking:\s*/, '') }))) : null));
       }
       for (const t of m.tools || []) el.append(toolLine(t, m.id));
@@ -518,13 +517,18 @@ export default {
       const on = busy() && chat.enabled;
       statusEl.hidden = !on;
       chatEl.toggleAttribute('data-working', !!chat.busy);
+      // The sidebar's Assistant row says "working" while a reply runs.
+      if (state.assistantBusy !== !!chat.busy) { state.assistantBusy = !!chat.busy; ctx.emit('nav'); }
       if (!on) return;
       const tool = [...(cur?.tools || [])].reverse().find((t) => t.status === 'running');
       const word = tool ? (tool.label || tool.tool || 'Working') + '…' : cur?.role === 'assistant' && cur.text ? 'Writing…' : `${wordFor(cur?.id || 'next')}…`;
       const started = cur?.role === 'assistant' ? cur.time : turnStarted || Date.now();
       const u = cur?.role === 'assistant' ? cur.usage : null;
       const meta = [chat.busy ? elapsed(Date.now() - started) : (chat.queue || []).length ? 'waiting' : 'sending', u ? `${tokens((u.input_tokens || 0) + (u.output_tokens || 0))} tokens` : ''].filter(Boolean).join(' · ');
-      swap(statusEl, h('span', { class: 'spark' }), h('span', { class: 'sl-verb', text: word }), h('span', { class: 'sl-meta', text: meta }));
+      // The spark stays the same element, so its frames run on instead of restarting with every repaint.
+      if (!statusEl.firstChild) statusEl.append(spark(), h('span', { class: 'sl-verb' }), h('span', { class: 'sl-meta' }));
+      statusEl.children[1].textContent = word;
+      statusEl.children[2].textContent = meta;
     }
 
     // ---- header, footer, composer state ----
@@ -542,9 +546,9 @@ export default {
       stateEl.textContent = st;
       stateEl.className = `ch-state s-${st}`;
       engineLine.textContent = chat.engine === 'free' || !chat.engine ? 'Free models' : chat.engine === 'claude' ? 'Your Claude plan' : 'Your API key';
-      modelChip.replaceChildren(h('span', { text: `${shortModel() || 'Auto'} · ${chat.effort ? chat.effort.charAt(0).toUpperCase() + chat.effort.slice(1) : 'Default'}` }), h('span', { class: 'chip-caret', text: '⌄' }));
+      modelChip.replaceChildren(h('span', { text: `${shortModel() || 'Auto'} · ${chat.effort ? chat.effort.charAt(0).toUpperCase() + chat.effort.slice(1) : 'Default'}` }), icon('down', 'gl chip-caret'));
       const mode = chat.mode || 'auto';
-      modeChip.replaceChildren(h('span', { text: MODES.find((m) => m.id === mode)?.title || mode }), h('span', { class: 'chip-caret', text: '⌄' }));
+      modeChip.replaceChildren(h('span', { text: MODES.find((m) => m.id === mode)?.title || mode }), icon('down', 'gl chip-caret'));
       modeChip.className = `quiet-chip mode-chip m-${mode}`;
       modeNote.textContent = mode === 'dangerous' ? 'Changes and deletions apply without asking' : mode === 'plan' ? 'It reads and plans, nothing is changed' : '';
       modeNote.className = `mode-note m-${mode}`;
@@ -575,11 +579,46 @@ export default {
       if (msgs.scrollTop < 40 && messages().length > shownCount) msgs.querySelector('.msgs-more')?.click();
     });
 
+    // ---- the rail: what this chat changed (Undo where it can be undone), what it can see, things to try ----
+    const READS = /^(get|list|search|find|read|note_versions|world_clock|reminder_settings|whats_now|drive_info|usage)/;
+    let driveInfo = null;
+    function paintRail() {
+      const changes = [];
+      for (const m of chat.messages || []) {
+        if (m.role !== 'assistant') continue;
+        for (const t of m.tools || []) if (!READS.test(t.tool || '') && t.status !== 'error') changes.push({ m, t });
+      }
+      const n = state.now;
+      const later = (n?.today || []).filter((o) => o.end_ms > state.clock && o !== n?.active && o.event_id !== n?.active?.event_id).length;
+      const notes = state.notes || [];
+      const see = [
+        ['now', 'Today', [n?.active?.state === 'live' ? `${n.active.title} live` : '', later ? `${U.plural(later, 'more session')}` : ''].filter(Boolean).join(', ') || 'Nothing else on'],
+        ['bell', 'Alarms', (n?.alarms || []).length ? `next ${U.clock(n.alarms[0].next_at)}` : 'none set'],
+        ['notes', 'Notes', `${U.plural(notes.length, 'note')} in ${U.plural(state.courses.length, 'course')}`],
+        driveInfo?.used != null ? ['drive', 'Drive', `${U.bytes(driveInfo.used)}${driveInfo.files != null ? ` in ${U.plural(driveInfo.files, 'file')}` : ''}`] : null,
+      ].filter(Boolean);
+      swap(railEl,
+        changes.length ? h('div', { class: 'card raised rail-card' }, kit.section('Changes in this chat', String(changes.length)),
+          h('div', { class: 'changes' }, changes.slice(-6).reverse().map(({ m, t }) => {
+            const run = t.status === 'running';
+            return h('div', { class: 'change' },
+              run ? h('span', { class: 'dots' }, h('b'), h('b'), h('b')) : h('span', { class: 'teal-ink' }, icon('check')),
+              h('div', { class: 'grow' }, h('b', { class: 'ellipsis', text: t.label || t.tool }), toolSummary(t) ? h('small', { class: 'ellipsis', text: toolSummary(t) }) : null),
+              String(m.id) === undoTarget() && !busy() && (t.diff || /file|drive/.test(t.tool || '')) ? kit.btn('Undo', undo, { kind: 'ghost', icon: 'undo', compact: true }) : null);
+          }))) : null,
+        h('div', { class: 'card rail-card' }, kit.section('It can see'),
+          h('div', { class: 'sees' }, see.map(([ic, k, v]) => h('div', { class: 'see' }, icon(ic), h('b', { text: k }), h('span', { class: 'ellipsis', text: v }))))),
+        chat.enabled ? h('div', { class: 'card rail-card' }, kit.section('Try'),
+          h('div', { class: 'stack8' }, SUGGESTIONS.slice(0, 3).map((t) => h('button', { class: 'try', onclick: () => { ta.value = t; send(false); } }, icon('spark'), h('span', { class: 'ellipsis', text: t }))))) : null);
+    }
+    api.get('/api/drive/usage', { quiet: true }).then((d) => { driveInfo = d ? { used: d.used ?? d.used_bytes, files: d.files ?? d.file_count } : null; paintRail(); }).catch(() => {});
+
     function render() {
       const wasNear = stick;
       renderTranscript();
       paintStatus();
       paintChrome();
+      paintRail();
       if (wasNear) requestAnimationFrame(() => scrollEnd());
       else toBottom.hidden = false;
     }
@@ -756,7 +795,7 @@ export default {
         claudeBox.hidden = engine !== 'claude';
         swap(claudeBox,
           h('div', { class: 'row' }, kit.btn(signin === 'starting' ? 'Opening claude.com…' : hasKey() ? 'Sign in again' : 'Sign in with Claude', () => startSignin(), { kind: hasKey() ? '' : 'primary', disabled: !!signin || !s.claude_ready }),
-            hasKey() && !signin ? h('span', { class: 'ok-ink', text: '✓ Connected as Claude Pro/Max' }) : null),
+            hasKey() && !signin ? h('span', { class: 'ok-ink' }, icon('check', 'gl'), ' Connected as Claude Pro/Max') : null),
           signin && signin !== 'starting' ? [h('small', { class: 'muted', text: signin === 'waiting' ? 'Paste the code from claude.com' : signin === 'checking' ? 'Checking your Claude plan…' : 'Connecting…' }),
             h('div', { class: 'row' }, codeF, kit.btn(signin === 'waiting' ? 'Connect' : 'Connecting…', () => finishSignin(), { kind: 'primary', disabled: signin !== 'waiting' }))] : null,
           !s.claude_ready ? h('small', { class: 'faint', text: "Claude Code isn't installed on the server yet: this choice will work once it is." }) : null,
@@ -861,6 +900,8 @@ export default {
         clearInterval(poll);
         clearTimeout(flushTimer);
         document.removeEventListener('keydown', onKey);
+        // Off this page nothing follows the reply, so the sidebar stops saying it works.
+        if (state.assistantBusy) { state.assistantBusy = false; ctx.emit('nav'); }
       },
     };
   },

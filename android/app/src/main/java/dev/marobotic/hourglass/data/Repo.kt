@@ -343,6 +343,17 @@ class Repo(private val ctx: Context, autoConfigure: Boolean = true) {
     fun setAlarmEnabled(id: String, on: Boolean) = store.upsert("alarms", mapOf("enabled" to if (on) 1 else 0), id)
     fun removeAlarm(id: String) = store.remove("alarms", id)
 
+    // Skip one ring ahead of time (core/node/service.js skipAlarm): a dismissal written before the ring, kept in the
+    // alarm's synced ring_stop pref with skipped: true, so every device passes over it and the alarm stays on. One
+    // skip per alarm: a new one replaces the last. Undo overwrites it (older apps read a deleted row too).
+    fun skipAlarm(id: String, at: Long) = store.upsert("prefs", mapOf("value" to JSONObject().put("at", at).put("action", "dismissed").put("device", dev.marobotic.hourglass.alarm.RingSync.DEVICE).put("ts", System.currentTimeMillis()).put("skipped", true).toString()), "ring_stop:$id")
+    fun unskipAlarm(id: String) = store.upsert("prefs", mapOf("value" to JSONObject().put("at", 0).put("action", "unskipped").put("device", dev.marobotic.hourglass.alarm.RingSync.DEVICE).put("ts", System.currentTimeMillis()).toString()), "ring_stop:$id")
+    // The ring skipped ahead of time that is still to come, or null.
+    fun skippedRing(id: String, now: Long = System.currentTimeMillis()): Long? = runCatching {
+        val v = store.get("prefs", "ring_stop:$id")?.takeIf { it.optInt("deleted") == 0 }?.optString("value") ?: return null
+        JSONObject(v).takeIf { it.optBoolean("skipped") }?.optLong("at")?.takeIf { it > now }
+    }.getOrNull()
+
     // Timers: running (a future start_at means scheduled), paused, idle (a
     // saved timer waiting to be started) or done. Every device rings at ends_at.
     fun timerLeft(t: JSONObject, now: Long = System.currentTimeMillis()): Long = when (t.optString("state")) {

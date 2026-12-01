@@ -10,7 +10,12 @@ export function btn(label, onclick, { kind = '', icon: ic, compact, sq, big, tit
     ic ? icon(ic) : null, label ? h('span', { class: 'lbl', text: label }) : null, kbd ? h('span', { class: 'kbd', text: kbd }) : null);
 }
 
-export const chip = (text, { tint, cls = '', solid } = {}) => h('span', { class: `chip ${solid ? 'solid' : ''} ${cls}`.trim(), style: tint ? { '--c': tint } : null, text });
+export const chip = (text, { tint, cls = '', solid } = {}) => h('span', { class: `chip ${solid ? 'solid' : ''} ${cls}`.trim(), style: tint ? { '--c': tint } : null, text: typeof text === 'string' ? text : null }, typeof text === 'string' ? null : text);
+
+// An attendance mark as label parts: drawn ✓ / ✗ (Reddit Sans has neither, so they'd fall back to another font) and
+// the – Reddit Sans does have. markLabel('attended') -> [svg, ' attended'].
+export const markIcon = (m) => (m === 'attended' ? icon('check', 'gl') : m === 'absent' ? icon('x', 'gl') : m === 'off' ? '–' : '');
+export const markLabel = (m, word = m) => (m ? [markIcon(m), ' ' + word] : []);
 
 export function section(text, detail, ...extra) {
   return h('div', { class: 'section' }, h('span', { text }), detail ? h('small', { text: detail }) : null, ...extra);
@@ -37,7 +42,7 @@ export function search({ value = '', placeholder = 'Search', oninput } = {}) {
 export function picker({ options = [], value = null, placeholder = 'Choose', onChange, title = '', width } = {}) {
   const val = h('span', { class: 'val' });
   const sw = h('i', { class: 'swatch' });
-  const el = h('button', { class: 'picker', type: 'button', style: width ? { width: `${width}px` } : null }, sw, val, h('i', { class: 'ic caret', text: '\u{f078}' }));
+  const el = h('button', { class: 'picker', type: 'button', style: width ? { width: `${width}px` } : null }, sw, val, icon('down', 'caret'));
   el.options = options;
   // A <button>'s own value is a string: keep the real one (a number, null, an id) beside it.
   let current = value;
@@ -119,6 +124,13 @@ export function meter(frac, { cls = '', tint } = {}) {
   return el;
 }
 
+// A progress line: a red fill that creeps with the clock and a glowing head (the live class).
+export function progress({ thin = false, head = !thin } = {}) {
+  const fill = h('i'), dot = head ? h('b') : null;
+  const el = h('div', { class: `prog ${thin ? 'thin' : ''}` }, h('div', { class: 'bar' }, fill, dot));
+  el.set = (f) => { el.style.setProperty('--p', `${Math.max(0, Math.min(1, f || 0)) * 100}%`); };
+  return el;
+}
 // ---- overlays ----
 const stack = []; // open overlays, newest last; Esc closes the newest
 
@@ -188,7 +200,7 @@ export function prompt(title, { value = '', placeholder = '', confirmText = 'Sav
   });
 }
 
-// Right-click menu: items [{ key, label, icon?, danger?, checked?, disabled?, sub?: [...], separator?, color?, hint? }].
+// Right-click menu: items [{ key, label, icon?, iconEl? (an icon to copy), danger?, checked?, disabled?, sub?: [...], separator?, color?, hint? }].
 // Opens down-right from (x, y) and flips when there is no room. Resolves the picked key, or undefined.
 export function menu(x, y, title, items, { width = 240 } = {}) {
   return new Promise((resolve) => {
@@ -208,10 +220,10 @@ export function menu(x, y, title, items, { width = 240 } = {}) {
             picked = it.key;
             close();
           } },
-        it.color ? h('i', { class: 'swatch', style: { '--c': it.color } }) : it.icon ? icon(it.icon) : null,
+        it.color ? h('i', { class: 'swatch', style: { '--c': it.color } }) : it.iconEl ? it.iconEl.cloneNode(true) : it.icon ? icon(it.icon) : null,
         h('span', { class: 'lbl', text: it.label }),
         it.hint ? h('span', { class: 'sub', text: it.hint }) : null,
-        it.checked ? h('span', { class: 'chk', text: '✓' }) : it.sub ? h('span', { class: 'sub', text: '›' }) : null));
+        it.checked ? h('span', { class: 'chk' }, icon('check')) : it.sub ? h('span', { class: 'sub', text: '›' }) : null));
       }
     };
     render(items);
@@ -248,9 +260,11 @@ export function menu(x, y, title, items, { width = 240 } = {}) {
     });
   });
 }
-// A menu at an element (below it, right-aligned when asked).
+// A menu at an element (below it, right-aligned when asked). A header button folded into the ⋯ menu has no box:
+// its menu opens at the ⋯ button.
 export function menuAt(anchor, title, items, opts = {}) {
-  const r = anchor.getBoundingClientRect();
+  const at = anchor.getClientRects().length ? anchor : anchor.closest('.head')?.querySelector(':scope > .hmore') || anchor;
+  const r = at.getBoundingClientRect();
   const width = opts.width || 240;
   return menu(opts.right ? r.right - width : r.left, r.bottom + 4, title, items, { width });
 }

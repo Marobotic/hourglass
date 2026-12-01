@@ -100,18 +100,18 @@ fun NoteView(body: String, opener: FileOpener, modifier: Modifier = Modifier, on
                 line.startsWith(">") -> Row(Modifier.height(IntrinsicSize.Min)) {
                     Box(Modifier.width(3.dp).fillMaxHeight().background(HColors.border))
                     Spacer(Modifier.width(10.dp))
-                    Text(inlineMd(line.removePrefix(">").trimStart()), color = HColors.muted, fontFamily = Mono, fontSize = 15.sp, lineHeight = 22.sp)
+                    Text(inlineMd(line.removePrefix(">").trimStart()), color = HColors.muted, fontFamily = UiFont, fontSize = 15.sp, lineHeight = 22.sp)
                 }
                 else -> {
                     val h = Regex("^(#{1,6}) (.*)").find(line)
                     val ul = Regex("^(\\s*)[-*] (.*)").find(line)
                     val ol = Regex("^(\\s*)(\\d+)\\. (.*)").find(line)
                     when {
-                        h != null -> Text(inlineMd(h.groupValues[2]), color = HColors.fg, fontFamily = Mono, fontWeight = FontWeight.Bold,
+                        h != null -> Text(inlineMd(h.groupValues[2]), color = HColors.fg, fontFamily = UiFont, fontWeight = FontWeight.Bold,
                             fontSize = when (h.groupValues[1].length) { 1 -> 24.sp; 2 -> 20.sp; else -> 17.sp })
-                        ul != null -> Row(Modifier.padding(start = (ul.groupValues[1].length * 6).dp)) { Text("•  ", color = HColors.muted, fontFamily = Mono, fontSize = 15.sp); Text(inlineMd(ul.groupValues[2]), color = HColors.fg, fontFamily = Mono, fontSize = 15.sp, lineHeight = 22.sp) }
-                        ol != null -> Row(Modifier.padding(start = (ol.groupValues[1].length * 6).dp)) { Text(ol.groupValues[2] + ". ", color = HColors.muted, fontFamily = Mono, fontSize = 15.sp); Text(inlineMd(ol.groupValues[3]), color = HColors.fg, fontFamily = Mono, fontSize = 15.sp, lineHeight = 22.sp) }
-                        else -> Text(inlineMd(line), color = HColors.fg, fontFamily = Mono, fontSize = 15.sp, lineHeight = 22.sp)
+                        ul != null -> Row(Modifier.padding(start = (ul.groupValues[1].length * 6).dp)) { Text("•  ", color = HColors.muted, fontFamily = UiFont, fontSize = 15.sp); Text(inlineMd(ul.groupValues[2]), color = HColors.fg, fontFamily = UiFont, fontSize = 15.sp, lineHeight = 22.sp) }
+                        ol != null -> Row(Modifier.padding(start = (ol.groupValues[1].length * 6).dp)) { Text(ol.groupValues[2] + ". ", color = HColors.muted, fontFamily = UiFont, fontSize = 15.sp); Text(inlineMd(ol.groupValues[3]), color = HColors.fg, fontFamily = UiFont, fontSize = 15.sp, lineHeight = 22.sp) }
+                        else -> Text(inlineMd(line), color = HColors.fg, fontFamily = UiFont, fontSize = 15.sp, lineHeight = 22.sp)
                     }
                 }
             }
@@ -134,7 +134,7 @@ private fun TaskRow(indent: Int, done: Boolean, text: String, onToggle: (() -> U
         ) { if (done) Icon(Icons.Outlined.Check, "Done", tint = HColors.bg, modifier = Modifier.size(15.dp)) }
         Spacer(Modifier.width(10.dp))
         Text(
-            inlineMd(text), fontFamily = Mono, fontSize = 15.sp, lineHeight = 22.sp,
+            inlineMd(text), fontFamily = UiFont, fontSize = 15.sp, lineHeight = 22.sp,
             color = if (done) HColors.muted else HColors.fg,
             textDecoration = if (done) TextDecoration.LineThrough else null,
         )
@@ -207,7 +207,7 @@ private fun TableBlock(table: ChatMd.Block.Table) {
                             .background(if (r == 0) HColors.surface2 else HColors.surface)
                             .drawBehind { if (r < table.rows.size) drawRect(HColors.border, size = androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx()), topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - 1.dp.toPx())) }
                             .padding(horizontal = 10.dp, vertical = 7.dp),
-                        color = HColors.fg, fontFamily = Mono, fontSize = 13.sp, maxLines = 1, softWrap = false,
+                        color = HColors.fg, fontFamily = UiFont, fontSize = 13.sp, maxLines = 1, softWrap = false,
                         fontWeight = if (r == 0) FontWeight.Bold else FontWeight.Normal,
                         textAlign = when (table.aligns.getOrNull(c)) { ChatMd.Align.Center -> TextAlign.Center; ChatMd.Align.Right -> TextAlign.End; else -> TextAlign.Start },
                     )

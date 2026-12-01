@@ -1,9 +1,11 @@
 // Drive: files on the server, in folders; every course has its own folder (DrivePage.qml). Upload with the button or
-// by dropping files on the window. Click a file to open it with its app (pictures and videos preview); right-click
-// for more. Nothing downloads until it's opened; opened files are watched and uploaded again when saved.
+// by dropping files on the window. One click selects; a double-click (or Enter) opens a folder, or shows a picture,
+// video, song, PDF or text file right here. Nothing opens in another app: other files are only downloaded (Download…
+// in the right-click or ⋯ menu), and the download shows in the transfer panel with the uploads.
 // Drag a file or folder onto a folder, a name in the path, or a course to move it there.
 import { h, icon, swap } from '../dom.js';
-import { pickFiles, pickFolder, savePath, copy, openPath } from '../native.js';
+import { pickFiles, pickFolder, savePath, copy } from '../native.js';
+import { isImage, isVideo, isAudio, viewable, size, openPreview } from '../preview.js';
 
 const VIEW_KEY = 'hg.driveView', SORT_KEY = 'hg.driveSort';
 
@@ -19,11 +21,15 @@ export default {
     let sort = JSON.parse(localStorage.getItem(SORT_KEY) || '{"by":"name","desc":false}');
     let problem = '';
     let first = true;
+    let selected = ''; // the file or folder picked with one click
 
     const crumbs = h('div', { class: 'crumbs' });
     const viewSeg = kit.seg([{ value: 'icons', icon: 'grid', title: 'Icons' }, { value: 'details', icon: 'list', title: 'Details' }, { value: 'gallery', icon: 'gallery', title: 'Gallery' }], view, (v) => { view = v; localStorage.setItem(VIEW_KEY, v); render(); }, { cls: 'icon-seg' });
     const usageEl = h('div', { class: 'usage' });
-    const head = ctx.head({ title: 'Drive', mid: [crumbs], acts: [usageEl, viewSeg, kit.btn('Sync folder', () => syncFolderFlow(), { icon: 'sync' }), kit.btn('New folder', () => nameSheet(null), { icon: 'plus' }), kit.btn('Upload', () => uploadPick(), { kind: 'primary', icon: 'upload' })] });
+    // The header holds the tools; the path and the storage meter get their own bar under it, so a deep folder never
+    // crowds the buttons (head.js folds those by priority as the window narrows).
+    const head = ctx.head({ title: 'Drive', acts: [viewSeg, kit.btn('Sync folder', () => syncFolderFlow(), { icon: 'sync', title: 'Keep a folder on this computer in sync' }), kit.btn('New folder', () => nameSheet(null), { icon: 'plus' }), kit.btn('Upload', () => uploadPick(), { kind: 'primary', icon: 'upload' })], sub: [crumbs, usageEl] });
+    new ResizeObserver(() => fitCrumbs()).observe(crumbs);
     const body = h('div', { class: 'page-col drive' });
     const pageEl = h('div', { class: 'page' }, body);
     root.append(head, pageEl);
@@ -68,9 +74,6 @@ export default {
     function go(f, c) { folder = f || ''; course = c || ''; first = true; load(); }
 
     // ---- helpers ----
-    const isImage = (f) => /^image\//.test(f.mime || '') && !/svg/.test(f.mime);
-    const isVideo = (f) => /^video\//.test(f.mime || '') || /\.(mp4|mov|mkv|webm|avi|m4v)$/i.test(f.name);
-    const isAudio = (f) => /^audio\//.test(f.mime || '');
     const src = (f, extra = '') => (info ? info.file_base + f.id + '?k=' + info.key + '&v=' + f.updated_at + extra : '');
     const thumb = (f) => (info?.thumb_base ? info.thumb_base + f.id + '?k=' + info.key + '&v=' + f.updated_at : '');
     function typeOf(f, isFolder) {
@@ -81,17 +84,6 @@ export default {
       return ext ? ext.toUpperCase() + ' file' : 'File';
     }
     const fileIcon = (f) => (isImage(f) ? 'image' : isVideo(f) ? 'video' : isAudio(f) ? 'music' : /pdf/.test(f.mime || '') ? 'file-pdf' : /zip|compressed|tar/.test(f.mime || '') ? 'file-zip' : /^text\//.test(f.mime || '') ? 'file-text' : 'file');
-    // One unit family everywhere: bytes as they are, KB to GB with one decimal, TB and up with two.
-    function size(n) {
-      if (n == null) return '';
-      n = Number(n);
-      if (!isFinite(n) || n < 0) return '';
-      if (n < 1024) return Math.round(n) + ' B';
-      const u = ['KB', 'MB', 'GB', 'TB', 'PB'];
-      let i = -1;
-      while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-      return n.toFixed(i >= 3 ? 2 : 1) + ' ' + u[i];
-    }
     function items() {
       const key = sort.by, dir = sort.desc ? -1 : 1;
       const val = (f, isF) => (key === 'size' ? (isF ? f.items || 0 : f.size || 0) : key === 'date' ? f.updated_at || 0 : key === 'type' ? typeOf(f, isF) : f.name.toLowerCase());
@@ -152,18 +144,42 @@ export default {
       loadUsage();
     }
     async function uploadPick() { upload(await pickFiles({ title: 'Upload files', multiple: true })); }
-    async function openFile(f) {
-      kit.toast(`Opening ${f.name}…`);
-      try { const d = await api.get(`/api/files/${f.id}/local`, { quiet: true }); if (d?.path) openPath(d.path); } catch (e) { setProblem(e.message); }
+    function select(id) {
+      selected = id;
+      for (const x of body.querySelectorAll('.ditem.sel')) x.classList.remove('sel');
+      body.querySelector(`.ditem[data-id="${id}"]`)?.classList.add('sel');
     }
-    const reveal = (f) => api.post(`/api/files/${f.id}/reveal`, {}, { readOnly: true }).catch((e) => setProblem(e.message));
+    // Opens a folder, or a file Hourglass can show. Other files never open; they are only downloaded.
+    function openItem(it) {
+      const f = it.row;
+      if (it.table === 'folders') go(f.id, course);
+      else if (viewable(f)) preview(f);
+      else kit.toast(`${f.name} can't be opened here. To get it, choose Download… in its menu.`);
+    }
+    // A double-click is two clicks on the same item, told apart by its id rather than by the element: the list is
+    // drawn again every few seconds, which would swallow a browser dblclick that spans a redraw.
+    let lastClick = { id: '', t: 0 };
+    function clicked(it) {
+      const t = Date.now();
+      if (lastClick.id === it.row.id && t - lastClick.t < 450) { lastClick = { id: '', t: 0 }; openItem(it); return; }
+      lastClick = { id: it.row.id, t };
+      select(it.row.id);
+    }
+    // Enter opens what is selected (on the page, not the element: a redraw takes the focus away).
+    const onEnter = (e) => {
+      if (e.key !== 'Enter' || !selected || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.target.closest?.('input, textarea, select, button, [contenteditable]') || document.querySelector('.preview, .menu') || kit.overlayOpen()) return;
+      const it = items().find((x) => x.row.id === selected);
+      if (it) { e.preventDefault(); openItem(it); }
+    };
+    document.addEventListener('keydown', onEnter);
     const revealFolder = (id) => api.post(`/api/folders/${id}/reveal`, {}, { readOnly: true }).catch((e) => setProblem(e.message));
     const revealPair = (id) => api.post(`/api/syncfolders/${id}/reveal`, {}, { readOnly: true }).catch((e) => setProblem(e.message));
     async function download(f) {
       const p = await savePath({ title: `Download ${f.name}`, defaultPath: f.name });
       if (!p) return;
-      kit.toast(`Downloading ${f.name}…`);
-      try { await api.post(`/api/files/${f.id}/save`, { path: p }, { readOnly: true }); kit.toast(`Saved ${f.name}`, { kind: 'ok' }); } catch (e) { setProblem(e.message); }
+      // The transfer panel shows it coming down; a cancel there (499) is not a problem.
+      try { await api.post(`/api/files/${f.id}/save`, { path: p }, { readOnly: true }); kit.toast(`Saved ${f.name}`, { kind: 'ok' }); } catch (e) { if (e.status !== 499) setProblem(e.message); }
     }
     const setCourse = (f, cid) => api.action('move_file', { file_id: f.id, course: cid }).then(load);
     // A file or folder into a folder (a course's folder takes it into the course too), or with folderId '' to the
@@ -295,7 +311,7 @@ export default {
             return;
           }
           swap(box, h('small', { class: 'muted', text: `+${d.added} lines   −${d.removed} lines   (red: only then, green: only now)` }),
-            d.lines.map((l) => h('div', { class: `dl ${l.op}`, text: l.op === 'skip' ? `⋯ ${l.count} lines the same` : (l.op === 'add' ? '+ ' : l.op === 'del' ? '− ' : '  ') + l.text })));
+            d.lines.map((l) => l.op === 'skip' ? h('div', { class: 'dl skip' }, icon('more', 'gl'), ` ${l.count} lines the same`) : h('div', { class: `dl ${l.op}`, text: (l.op === 'add' ? '+ ' : l.op === 'del' ? '− ' : '  ') + l.text })));
         }).catch((e) => { box.textContent = e.message; });
         return box;
       };
@@ -347,28 +363,8 @@ export default {
       paint();
     }
 
-    // ---- preview: pictures and videos, with ← → through the folder ----
-    function preview(f) {
-      const media = drive.files.filter((x) => isImage(x) || isVideo(x));
-      let at = media.findIndex((x) => x.id === f.id);
-      const stage = h('div', { class: 'pv-stage' });
-      const caption = h('div', { class: 'pv-cap' });
-      const show = () => {
-        const cur = media[at];
-        swap(stage, isVideo(cur) ? h('video', { src: src(cur), controls: true, autoplay: true }) : h('img', { src: src(cur), alt: cur.name }));
-        swap(caption, h('b', { class: 'ellipsis', text: cur.name }), h('span', { class: 'muted', text: `${size(cur.size)} · ${at + 1} of ${media.length}` }), h('span', { class: 'grow' }),
-          kit.btn('Open in its app', () => { close(); openFile(cur); }, { icon: 'folder-open' }), kit.btn('Close', () => close(), { icon: 'close' }));
-      };
-      const step = (by) => { if (media.length > 1) { at = (at + by + media.length) % media.length; show(); } };
-      const ov = h('div', { class: 'preview', onclick: (e) => { if (e.target === ov || e.target === stage) close(); } },
-        media.length > 1 ? h('button', { class: 'pv-nav left', onclick: () => step(-1) }, icon('left')) : null, stage,
-        media.length > 1 ? h('button', { class: 'pv-nav right', onclick: () => step(1) }, icon('right')) : null, caption);
-      const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } else if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1); };
-      function close() { document.removeEventListener('keydown', onKey, true); ov.remove(); }
-      document.addEventListener('keydown', onKey, true);
-      document.body.append(ov);
-      show();
-    }
+    // ---- preview (preview.js): pictures, videos, audio, PDFs and text, with ← → through the folder ----
+    const preview = (f) => openPreview(drive.files, f, { src, download });
 
     // ---- menus ----
     async function openMenu(it, x, y) {
@@ -390,12 +386,9 @@ export default {
           { key: 'delete', label: 'Delete folder', danger: true },
         ];
       } else {
-        const media = isImage(f) || isVideo(f);
         items = [
-          { key: 'open', label: 'Open', icon: 'external' },
-          media ? { key: 'preview', label: 'Preview', icon: 'eye' } : null,
+          viewable(f) ? { key: 'preview', label: 'Open', icon: 'eye' } : null,
           { key: 'download', label: 'Download…', icon: 'download' },
-          { key: 'reveal', label: 'Show in folder', icon: 'folder-open' },
           { key: 'share', label: shares[f.id] ? 'Shared · link…' : 'Share…', icon: 'link' },
           { key: 'versions', label: 'Versions…', icon: 'history' },
           { separator: true },
@@ -409,10 +402,9 @@ export default {
       const key = await kit.menu(x, y, f.name, items);
       if (!key) return;
       const c = courseFor(it), lc = c ? localCopyFor(c.id) : null;
-      if (key === 'open') it.table === 'folders' ? go(f.id, course) : openFile(f);
+      if (key === 'open') go(f.id, course);
       else if (key === 'preview') preview(f);
       else if (key === 'download') download(f);
-      else if (key === 'reveal') reveal(f);
       else if (key === 'reveal-folder') revealFolder(f.id);
       else if (key === 'share') shareSheet(it);
       else if (key === 'versions') versionsSheet(f);
@@ -476,13 +468,56 @@ export default {
       swap(usageEl, h('small', { class: 'muted tnum', text: total ? `${size(used)} of ${size(total)}` : size(used) }), total ? kit.meter(frac, { cls: frac > 0.92 ? 'warn thin' : 'thin' }) : null);
       usageEl.dataset.tip = usage.free != null ? `${size(usage.free)} free on the server` : '';
     }
+    // The path: Drive / … / the open folder. When it doesn't fit, the folders in between fold into "…" (a menu), from
+    // the top down; the first and the last always show, and at the very narrowest the last one ends in an ellipsis.
     function paintCrumbs() {
-      const parts = [h('button', { class: `crumb ${!folder && !course ? 'on' : ''}`, 'data-drop': '', onclick: () => go('', '') }, icon('drive'), 'Drive')];
-      if (course) parts.push(h('span', { class: 'faint', text: '/' }), h('span', { class: 'faint', text: 'Courses' }));
+      const sep = () => h('span', { class: 'sep', text: '/' });
+      const group = (label, nav, props = {}, ic) => {
+        const el = nav
+          ? h('button', { class: 'crumb', onclick: nav, ...props }, ic ? icon(ic) : null, h('span', { class: 'cl', text: label }))
+          : h('span', { class: 'crumb static' }, h('span', { class: 'cl', text: label }));
+        const g = h('span', { class: 'cg' }, el);
+        g.label = label; g.nav = nav;
+        return g;
+      };
+      const groups = [group('Drive', () => go('', ''), { 'data-drop': '' }, 'drive')];
+      if (course) groups.push(group('Courses', null));
       for (const p of drive.path || []) {
-        parts.push(h('span', { class: 'faint', text: '/' }), h('button', { class: 'crumb', 'data-drop': p.course ? '' : p.id, 'data-drop-course': p.course ? p.id : null, onclick: () => (p.course ? go('', p.id) : go(p.id, course)) }, p.name));
+        groups.push(group(p.name, () => (p.course ? go('', p.id) : go(p.id, course)), { 'data-drop': p.course ? '' : p.id, 'data-drop-course': p.course ? p.id : null }));
       }
-      swap(crumbs, parts);
+      groups[0].classList.add('first');
+      groups.at(-1).classList.add('last');
+      groups.at(-1).firstChild.classList.add('on');
+      for (const g of groups.slice(1)) g.prepend(sep());
+      const gap = h('span', { class: 'cg gap', hidden: true }, sep(), h('button', { class: 'crumb', 'aria-label': 'Folders in between', 'data-tip': 'Folders in between',
+        onclick: async (e) => {
+          const hidden = groups.filter((g) => g.hidden && g.nav);
+          const k = await kit.menuAt(e.currentTarget, '', hidden.map((g, i) => ({ key: i, label: g.label, icon: 'folder' })), { width: 320 });
+          if (k != null) hidden[k].nav();
+        } }, h('span', { class: 'cl', text: '…' })));
+      groups.splice(1, 0, gap);
+      swap(crumbs, groups);
+      fitCrumbs();
+    }
+    function fitCrumbs() {
+      const groups = [...crumbs.children];
+      const gap = crumbs.querySelector('.gap');
+      if (!gap) return;
+      const over = () => crumbs.scrollWidth > crumbs.clientWidth + 1;
+      crumbs.classList.remove('tight');
+      for (const g of groups) g.hidden = g === gap;
+      if (over()) {
+        gap.hidden = false;
+        const middle = groups.filter((g) => !g.matches('.first, .last, .gap'));
+        for (const g of middle) { g.hidden = true; if (!over()) break; }
+        if (over()) crumbs.classList.add('tight');
+      }
+      if (gap.hidden === false && !groups.some((g) => g.hidden && g.nav)) gap.hidden = true;
+      // A name cut short says itself on hover.
+      for (const c of crumbs.querySelectorAll('.cg:not(.gap) .crumb')) {
+        const l = c.querySelector('.cl');
+        if (l && l.scrollWidth > l.clientWidth + 1) c.dataset.tip = l.textContent; else delete c.dataset.tip;
+      }
     }
 
     function syncCard(p) {
@@ -493,7 +528,7 @@ export default {
       return h('div', { class: 'card stripe sync-card', style: { '--c': color } },
         h('div', { class: 'row' },
           h('div', { class: 'col grow' },
-            h('div', { class: 'row' }, icon('folder-open', 'muted'), h('span', { class: 'ellipsis', 'data-tip': p.local, text: p.local }), h('span', { class: 'faint', text: '⇄' }), h('span', { class: 'ellipsis muted', 'data-tip': p.folder_path || 'Drive', text: 'Drive / ' + (p.folder_path || 'Folder').replace(/^Drive\s*\/\s*/i, '') })),
+            h('div', { class: 'row' }, icon('folder-open', 'muted'), h('span', { class: 'ellipsis', 'data-tip': p.local, text: p.local }), icon('swap', 'gl faint'), h('span', { class: 'ellipsis muted', 'data-tip': p.folder_path || 'Drive', text: 'Drive / ' + (p.folder_path || 'Folder').replace(/^Drive\s*\/\s*/i, '') })),
             h('small', { class: 'row' }, h('b', { style: { color, fontWeight: 700, letterSpacing: '.06em' }, text: stateText }), h('span', { class: 'muted', text: p.last_sync ? 'Last synced ' + syncTime(p.last_sync) : 'Not synced yet' }), p.pending ? h('span', { class: 'overdue', text: `· ${p.pending} pending` }) : null)),
           kit.btn('Sync now', () => syncCommand(p.id, 'now'), { compact: true, icon: 'sync', disabled: busy || p.state === 'paused' || p.state === 'syncing' }),
           kit.btn(p.state === 'paused' ? 'Resume' : 'Pause', () => syncCommand(p.id, p.state === 'paused' ? 'resume' : 'pause'), { compact: true, icon: p.state === 'paused' ? 'play' : 'pause', disabled: busy || p.reason === 'mass_delete' }),
@@ -527,11 +562,10 @@ export default {
 
     function itemEl(it) {
       const f = it.row, isF = it.table === 'folders';
-      const media = !isF && (isImage(f) || isVideo(f));
-      const click = () => (isF ? go(f.id, course) : media ? preview(f) : openFile(f));
+      // One click selects, a double-click (or Enter) opens: see clicked() and openItem().
       const synced = isF && isFolderSynced(f.id);
       const shared = !!shares[f.id];
-      const marks = [synced ? h('i', { class: 'ic mark-sync', 'data-tip': 'Synced to a folder on this PC', text: '\u{f021}' }) : null, shared ? h('i', { class: 'ic mark-share', 'data-tip': 'Shared by link', text: '\u{f0c1}' }) : null];
+      const marks = [synced ? h('span', { class: 'mark-sync', 'data-tip': 'Synced to a folder on this PC' }, icon('sync')) : null, shared ? h('span', { class: 'mark-share', 'data-tip': 'Shared by link' }, icon('link')) : null];
       const more = kit.btn('', (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); openMenu(it, r.left, r.bottom + 4); }, { kind: 'subtle', compact: true, icon: 'more', title: 'More', cls: 'more' });
       const visual = isF ? h('span', { class: 'fi folder-ic' }, icon('folder')) : (isImage(f) || isVideo(f)) && thumb(f) ? h('img', { class: 'fi thumb', src: thumb(f), loading: 'lazy', alt: '', onerror: (e) => e.currentTarget.replaceWith(h('span', { class: 'fi' }, icon(fileIcon(f)))) }) : h('span', { class: 'fi' }, icon(fileIcon(f)));
       const meta = isF ? U.plural(f.items || 0, 'item') : size(f.size);
@@ -544,8 +578,11 @@ export default {
         el = h('div', { class: `dgal ${isF ? 'is-folder' : ''}` }, isF ? null : h('div', { class: 'gpic' }, visual), h('div', { class: 'row gcap' }, isF ? visual : null, h('span', { class: 'ellipsis grow', text: f.name }), ...marks, more));
       }
       el.classList.add('ditem');
-      el.addEventListener('click', click);
-      el.addEventListener('contextmenu', (e) => { e.preventDefault(); openMenu(it, e.clientX, e.clientY); });
+      el.tabIndex = 0;
+      el.dataset.id = f.id;
+      if (selected === f.id) el.classList.add('sel');
+      el.addEventListener('click', (e) => { if (!e.target.closest('.more')) clicked(it); });
+      el.addEventListener('contextmenu', (e) => { e.preventDefault(); select(f.id); openMenu(it, e.clientX, e.clientY); });
       el.addEventListener('pointerdown', (e) => { if (!e.target.closest('.more')) dragStart(e, it); });
       if (isF) { el.dataset.drop = f.id; }
       return el;
@@ -565,15 +602,16 @@ export default {
         problem ? h('div', { class: 'sync-alert row' }, icon('warning'), h('span', { class: 'grow', text: problem }), kit.btn('', () => setProblem(''), { kind: 'subtle', compact: true, icon: 'close' })) : null,
         top && syncFolders.length ? h('div', { class: 'stack8' }, kit.section('Synced folders', U.plural(syncFolders.length, 'pair')), syncFolders.map(syncCard)) : null,
         drive.courses?.length ? h('div', {}, kit.section('Courses', String(drive.courses.length)), h('div', { class: 'course-tiles' }, drive.courses.map(courseCard))) : null,
-        h('div', { class: 'files-block' },
+        // Nothing here: nothing drawn (Upload and drop-anywhere stay in the header and the window).
+        list.length ? h('div', { class: 'files-block' },
           kit.section(top ? 'Files' : (drive.path?.at(-1)?.name || 'Files'), list.length ? `${U.plural(folders.length, 'folder')} · ${U.plural(files.length, 'file')}` : ''),
           list.length && view === 'details' ? h('div', { class: 'drow dhead' }, heading('name', 'NAME'), heading('date', 'MODIFIED'), heading('type', 'TYPE'), heading('size', 'SIZE', 'right'), h('span')) : null,
           list.length && view !== 'details' ? h('div', { class: 'row sort-row' }, h('span', { class: 'label-inline faint', text: 'SORT' }), kit.seg([['name', 'Name'], ['date', 'Modified'], ['type', 'Type'], ['size', 'Size']].map(([v, l]) => ({ label: l + (sort.by === v ? (sort.desc ? ' ↓' : ' ↑') : ''), value: v })), sort.by, sortOn)) : null,
           list.length
             ? h('div', { class: `dlist v-${view} ${first ? 'stagger' : ''}` },
               view === 'details' ? list.map(itemEl) : [folders.length ? h('div', { class: `dgrid v-${view}` }, folders.map(itemEl)) : null, files.length ? h('div', { class: `dgrid v-${view}` }, files.map(itemEl)) : null])
-            : h('div', { class: 'empty drive-empty' }, icon('upload'), h('h2', { text: top ? 'Your Drive is empty' : 'Nothing in this folder' }), h('p', { text: 'Drop files anywhere on the window, or upload them.' }), kit.btn('Upload', uploadPick, { kind: 'primary', icon: 'upload' }))),
-        list.length ? h('small', { class: 'faint drive-tip', text: 'Click a picture or video to preview it, anything else opens in its app. Edits you save there are uploaded again by themselves.' }) : null);
+            : null) : null,
+        list.length ? h('small', { class: 'faint drive-tip', text: 'Double-click a picture, video, song, PDF or text file to open it here. Anything else: Download… in its menu.' }) : null);
       first = false;
     }
 
@@ -590,7 +628,7 @@ export default {
     const t3 = setInterval(() => { if (document.visibilityState === 'visible') loadUsage(); }, 60000);
     return {
       update(w) { if (w === 'data') { load(); loadSync(); } else if (w === 'go') go('', ''); },
-      unmount() { clearInterval(t1); clearInterval(t2); clearInterval(t3); dragEnd(); },
+      unmount() { clearInterval(t1); clearInterval(t2); clearInterval(t3); dragEnd(); document.removeEventListener('keydown', onEnter); },
     };
   },
 };

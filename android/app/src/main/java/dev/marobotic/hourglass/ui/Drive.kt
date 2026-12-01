@@ -303,33 +303,36 @@ fun DriveScreen(nav: Nav, version: Int) {
     val (pageDrop, pageOver) = dropTarget(folderId, courseId, filesOnly = true) { false }
     Box(Modifier.fillMaxSize().then(pageDrop)) {
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        // The page head (desktop Drive): the title (or the open folder, with back), New folder and the red Upload;
+        // under it the server's storage and the view and sort.
+        Row(Modifier.fillMaxWidth().padding(start = if (folderId != null || courseId != null) 4.dp else 16.dp, end = 16.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (folderId != null || courseId != null) {
                 // Drop on the back arrow: one folder up.
                 val upFolder = view.path.dropLast(1).lastOrNull()?.id
                 val upCourse = if (folderId != null) courseId else null
                 val (mod, over) = dropTarget(upFolder, upCourse) { drop(it, upFolder, upCourse) }
                 IconButton({ up() }, mod.background(if (over) HColors.accent.copy(alpha = 0.3f) else Color.Transparent)) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Up", tint = HColors.fg) }
-            } else Spacer(Modifier.width(12.dp))
-            T(view.folder?.optString("name") ?: view.course?.optString("name") ?: "All files", 15, if (folderId != null || courseId != null) HColors.fg else HColors.muted, bold = folderId != null || courseId != null, maxLines = 1, modifier = Modifier.weight(1f))
-            IconButton({ naming = "New folder" to { n: String -> if (n.isNotBlank()) repo.addFolder(n, folderId, courseId) } }) {
-                Icon(Icons.Outlined.CreateNewFolder, "New folder", tint = HColors.muted)
             }
-            IconButton({ pick.launch(arrayOf("*/*")) }) { Icon(Icons.Outlined.Upload, "Upload", tint = HColors.muted) }
+            val inside = view.folder?.optString("name") ?: view.course?.optString("name")
+            T(inside ?: "Drive", if (inside != null) 20 else 28, bold = true, maxLines = 1, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
+            HButton("", icon = Icons.Outlined.CreateNewFolder) { naming = "New folder" to { n: String -> if (n.isNotBlank()) repo.addFolder(n, folderId, courseId) } }
+            Spacer(Modifier.width(8.dp))
+            HButton("Upload", primary = true, icon = Icons.Outlined.Upload) { pick.launch(arrayOf("*/*")) }
         }
         // The server's disk, live.
         usage?.let { u ->
             val total = u.optLong("total").coerceAtLeast(0)
             val free = u.optLong("free")
             val used = if (u.has("used") && !u.isNull("used")) u.optLong("used") else total - free
-            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                T("${fmtBytes(used)} of ${fmtBytes(total)}  ·  yours ${fmtBytes(u.opt("mine"))}", 13, HColors.muted, tnum = true, maxLines = 1, modifier = Modifier.weight(1f))
                 if (total > 0) {
-                    Box(Modifier.fillMaxWidth().height(4.dp).background(HColors.surface2)) {
-                        Box(Modifier.fillMaxWidth((used.toFloat() / total).coerceIn(0f, 1f)).height(4.dp).background(HColors.teal))
+                    Spacer(Modifier.width(12.dp))
+                    Box(Modifier.width(96.dp).height(3.dp).background(HColors.surface4)) {
+                        Box(Modifier.fillMaxWidth((used.toFloat() / total).coerceIn(0f, 1f)).height(3.dp).background(HColors.accent))
                     }
                 }
-                Spacer(Modifier.height(4.dp))
-                T("${fmtBytes(used)} used of ${fmtBytes(total)}  ·  ${fmtBytes(free)} free  ·  your files ${fmtBytes(u.opt("mine"))}  ·  hold a file to drag it", 11, HColors.muted)
             }
         }
         (status ?: opener.busy)?.let { T(it, 12, HColors.gold, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) }

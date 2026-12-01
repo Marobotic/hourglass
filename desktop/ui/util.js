@@ -89,7 +89,6 @@ export function merge(list) {
   }
   return out;
 }
-export const markTag = (m) => (m === 'attended' ? '✓ attended' : m === 'absent' ? '✗ absent' : m === 'off' ? '– off' : '');
 export const partsText = (m) => m.parts.map((p) => kindLabel(p.kind) + ' ' + t(p.start_time)).join('  ·  ');
 export const lead = (teacher) => (teacher || '').split(',')[0].trim();
 

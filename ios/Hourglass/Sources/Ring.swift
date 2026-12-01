@@ -79,7 +79,7 @@ enum RingSync {
     static let device = "iPhone"
     private static func key(_ id: String) -> String { "ring_stop:\(id)" }
 
-    struct Stop: Codable { var at: Int64; var action: String; var device: String; var ts: Int64? }
+    struct Stop: Codable { var at: Int64; var action: String; var device: String; var ts: Int64?; var skipped: Bool? = nil }
 
     @MainActor
     static func stoppedElsewhere(_ store: Store, _ id: String, _ at: Int64) -> Stop? {
@@ -95,6 +95,49 @@ enum RingSync {
     }
 
     static func snoozeId(_ r: RingInfo) -> String { nameUUID("snooze:\(r.id):\(r.at)").uuidString.lowercased() }
+
+    // The one ring of this alarm stopped for the account (dismissed, snoozed,
+    // or skipped ahead of time with "skip my alarm today"), or nil.
+    @MainActor
+    static func stoppedAt(_ store: Store, _ id: String) -> Int64? {
+        guard let v = store.pref(key(id)), let s = try? JSONDecoder().decode(Stop.self, from: Data(v.utf8)), s.at > 0 else { return nil }
+        return s.at
+    }
+
+    // A ring skipped ahead of time (Skip once here, "skip my alarm today" to the assistant), still to come: its time.
+    @MainActor
+    static func skippedAt(_ store: Store, _ id: String) -> Int64? {
+        guard let v = store.pref(key(id)), let s = try? JSONDecoder().decode(Stop.self, from: Data(v.utf8)), s.skipped == true, s.at > nowMs() else { return nil }
+        return s.at
+    }
+
+    // Skip one ring (core/node/service.js skipAlarm): the same synced pref, so every device passes over it and the
+    // alarm stays on. One skip per alarm; a new one replaces the old.
+    @MainActor
+    static func skip(_ store: Store, _ id: String, _ at: Int64) {
+        let s = Stop(at: at, action: "dismissed", device: device, ts: nowMs(), skipped: true)
+        store.setPref(key(id), String(data: (try? JSONEncoder().encode(s)) ?? Data(), encoding: .utf8) ?? "")
+    }
+
+    // Undo a skip (unskipAlarm): overwritten, not deleted, as older desktop apps read a deleted pref row too.
+    @MainActor
+    static func unskip(_ store: Store, _ id: String) {
+        let s = Stop(at: 0, action: "unskipped", device: device, ts: nowMs())
+        store.setPref(key(id), String(data: (try? JSONEncoder().encode(s)) ?? Data(), encoding: .utf8) ?? "")
+    }
+
+    // Why this ring must not come back as a snooze, or nil (core/alarms.js
+    // ringStopped): stopped for the account, or the alarm was deleted or turned
+    // off. A one-off alarm turns itself off as it rings, so not for those.
+    @MainActor
+    static func stoppedFor(_ store: Store, _ r: RingInfo) -> String? {
+        if let s = stoppedElsewhere(store, r.id, r.at) { return "\(s.action) on \(s.device)" }
+        guard r.kind == "alarm", let a = store.db.alarms.first(where: { $0.id == r.id }) else { return nil }
+        if a.deleted == 1 { return "the alarm was deleted" }
+        let oneOff = a.days.isEmpty && a.lead_event_id == nil && a.lead_course_id == nil
+        if !oneOff && a.enabled == 0 { return "the alarm is turned off" }
+        return nil
+    }
 }
 
 // The ring screen's buttons. iOS runs them in Hourglass (opening it in the
@@ -133,6 +176,14 @@ struct RingSnoozeIntent: LiveActivityIntent {
         let store = Store.shared
         RingLog.answered(r)
         AlarmKitScheduler.stop(r.uuid)
+        // Skipped, dismissed elsewhere, or the alarm turned off or deleted: the
+        // ring ends here. On 2026-11-23 a snooze of an alarm turned off minutes
+        // before rang again 5 minutes later on every device. This iPhone may
+        // not have synced, so the server is asked next as well.
+        if let why = RingSync.stoppedFor(store, r) {
+            RingLog.add(r.label, "dismissed", "Snooze on the iPhone alarm, not snoozed: \(why)")
+            return .result()
+        }
         // Check /api/ring/state before scheduling a snooze (2 s timeout)
         let state = await store.ringState(id: r.id, at: r.at)
         switch state {

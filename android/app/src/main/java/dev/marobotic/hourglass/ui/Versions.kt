@@ -133,7 +133,7 @@ private fun Changes(repo: Repo, f: JSONObject, vid: String) {
                 for (i in 0 until minOf(lines.length(), 400)) {
                     val l = lines.getJSONObject(i)
                     val op = l.optString("op")
-                    val text = if (op == "skip") "⋯ ${l.optInt("count")} lines the same" else (when (op) { "add" -> "+ "; "del" -> "− "; else -> "  " }) + l.optString("text")
+                    val text = if (op == "skip") "… ${l.optInt("count")} lines the same" else (when (op) { "add" -> "+ "; "del" -> "− "; else -> "  " }) + l.optString("text")
                     androidx.compose.material3.Text(
                         text, color = if (op == "skip") HColors.faint else HColors.fg, fontFamily = FontFamily.Monospace, fontSize = 11.sp,
                         modifier = Modifier.fillMaxWidth().background(when (op) { "add" -> HColors.teal.copy(alpha = 0.2f); "del" -> HColors.accent.copy(alpha = 0.2f); else -> androidx.compose.ui.graphics.Color.Transparent }).padding(horizontal = 4.dp),

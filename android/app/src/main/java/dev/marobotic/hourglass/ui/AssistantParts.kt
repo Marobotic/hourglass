@@ -100,8 +100,13 @@ internal fun ToolRow(tool: JSONObject) {
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.then(if (hasDetail) Modifier.clickable { open = !open } else Modifier).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             val pulse = if (done) 1f else rememberInfiniteTransition(label = "dot").animateFloat(1f, 0.35f, infiniteRepeatable(tween(600), RepeatMode.Reverse), label = "a").value
-            T(when (status) { "completed" -> "✓"; "error" -> "✕"; else -> "●" }, 13, when (status) { "completed" -> HColors.teal; "error" -> HColors.accentInk; else -> HColors.accentInk },
-                modifier = Modifier.width(14.dp).scale(pop.value).alpha(pulse))
+            Box(Modifier.size(14.dp).scale(pop.value).alpha(pulse), contentAlignment = Alignment.Center) {
+                when (status) {
+                    "completed" -> Icon(Icons.Outlined.Check, "Done", Modifier.size(14.dp), tint = HColors.teal)
+                    "error" -> Icon(Icons.Outlined.Close, "Failed", Modifier.size(14.dp), tint = HColors.accentInk)
+                    else -> SquareDot(HColors.accentInk, 6.dp)
+                }
+            }
             Spacer(Modifier.width(8.dp))
             T(tool.text("label").ifBlank { tool.text("tool") }, 13, if (status == "error") HColors.accentInk else HColors.fg, modifier = Modifier.weight(1f, fill = false), maxLines = 1)
             if (!tool.isNull("duration_ms") && tool.has("duration_ms")) { Spacer(Modifier.width(8.dp)); T(ChatStream.duration(tool.optLong("duration_ms")), 11, HColors.faint) }
@@ -111,7 +116,7 @@ internal fun ToolRow(tool: JSONObject) {
                 Spacer(Modifier.width(4.dp))
                 T("−${diff.optInt("removed")}", 11, HColors.accent, bold = true)
             }
-            if (hasDetail) { Spacer(Modifier.width(8.dp)); T(if (open) "▴" else "▾", 11, HColors.faint) }
+            if (hasDetail) { Spacer(Modifier.width(8.dp)); Caret(if (open) 'u' else 'd') }
         }
         AnimatedVisibility(open, enter = fadeIn(tween(150)) + expandVertically(), exit = fadeOut(tween(100)) + shrinkVertically()) {
             Column(Modifier.padding(start = 22.dp, top = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -165,16 +170,6 @@ internal fun QueuedRow(text: String, files: Int, onSendNow: (() -> Unit)? = null
             Box(Modifier.size(28.dp).clickable(onClick = onCancel), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Close, "Cancel", Modifier.size(12.dp), tint = HColors.muted) }
         }
     }
-}
-
-// Metro's spark: the glyph steps through its frames and shimmers while a turn runs.
-@Composable
-internal fun Spark() {
-    val t = rememberInfiniteTransition(label = "spark")
-    val frame by t.animateFloat(0f, 7f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "f")
-    val glow by t.animateFloat(0f, 1f, infiniteRepeatable(tween(1000), RepeatMode.Reverse), label = "g")
-    val frames = listOf("·", "✢", "✳", "✶", "✻", "✽", "✻")
-    T(frames[frame.toInt().coerceIn(0, 6)], 13, androidx.compose.ui.graphics.lerp(HColors.accentInk, HColors.fg, glow * 0.45f), bold = true, modifier = Modifier.width(14.dp))
 }
 
 // "Limit reached, continues at 14:05": one quiet line, no alarm.

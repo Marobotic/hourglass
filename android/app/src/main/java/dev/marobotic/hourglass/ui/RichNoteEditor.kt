@@ -124,7 +124,9 @@ private class BoxMetrics(val open: Float, val done: Float, val space: Float, val
 
 private class RichVisual(private val styles: List<Run>, private val box: BoxMetrics? = null) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
-        val b = AnnotatedString.Builder(text.text)
+        // The hidden ☐/☑ are laid out as plain spaces (same length, so offsets map 1:1): Reddit Sans and the note
+        // fonts have no ☑, and its fallback is the colour emoji font, whose tall line pushed every to-do apart.
+        val b = AnnotatedString.Builder(text.text.replace(NoteFormat.BOX, " ").replace(NoteFormat.CHECKED, " "))
         var start = 0
         val n = text.text.length
         while (start < n) {
@@ -144,7 +146,7 @@ private class RichVisual(private val styles: List<Run>, private val box: BoxMetr
             if (k.kind == "todo") {
                 val g = ls + k.indent * 2
                 val m = box
-                val spacing = if (m == null) 6.sp else m.toSp(maxOf(0f, m.room - (if (k.checked) m.done else m.open) - m.space))
+                val spacing = if (m == null) 6.sp else m.toSp(maxOf(0f, m.room - m.space - m.space))
                 b.addStyle(SpanStyle(color = Color.Transparent, letterSpacing = spacing), g, g + 1)
                 // A wrapped line hangs under the item's text, not under the box.
                 if (m != null) b.addStyle(ParagraphStyle(textIndent = TextIndent(0.sp, m.toSp(k.indent * 2 * m.space + m.room))), ls, le)
@@ -199,7 +201,7 @@ fun RichTextField(rt: RichText, placeholder: String?, onEdited: () -> Unit, onFo
         // one swallowed taps meant to put the caret at the start of the item's
         // text.
         val layout = rt.layout
-        if (layout != null && layout.layoutInput.text.text == rt.text) {
+        if (layout != null && layout.layoutInput.text.text.length == rt.text.length && layout.layoutInput.text.text == rt.text.replace(NoteFormat.BOX, " ").replace(NoteFormat.CHECKED, " ")) {
             for (at in rt.boxes()) {
                 if (at >= rt.text.length) continue
                 val done = rt.text[at].toString() == NoteFormat.CHECKED
@@ -239,7 +241,7 @@ private val EaseOut = CubicBezierEasing(0f, 0f, 0.58f, 1f)
  * Only a tap animates; loading a note and unticking show the final state at once.
  */
 @Composable
-private fun TodoBox(done: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun TodoBox(done: Boolean, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     // How far the red has flooded in (0 open, 1 filled) and how much of the tick
     // is drawn (0..1). Both start at their final value: a note never flashes.
     val flood = remember { Animatable(if (done) 1f else 0f) }
@@ -259,7 +261,7 @@ private fun TodoBox(done: Boolean, modifier: Modifier = Modifier, onClick: () ->
         byUser = false
     }
     Box(
-        modifier.size(24.dp).clickable { if (!done) byUser = true; onClick() },
+        modifier.size(24.dp).let { m -> if (onClick == null) m else m.clickable { if (!done) byUser = true; onClick() } },
         contentAlignment = Alignment.Center,
     ) {
         // Clipped to the box's own 5dp corners, so a fill that reaches the edges

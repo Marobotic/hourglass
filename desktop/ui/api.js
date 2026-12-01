@@ -1,13 +1,15 @@
 // Talks to the local service (hourglassd). Every call is a promise; errors also go to the error listeners so the
 // window can toast them instead of failing silently. A port of the Qt window's Api.qml.
 
-const listeners = { error: new Set(), changed: new Set() };
+// transfer: an upload or a Drive download started or ended (the transfer panel opens on it, however quick it is).
+const listeners = { error: new Set(), changed: new Set(), transfer: new Set() };
 
 export const api = {
   base: 'http://127.0.0.1:8931',
   token: '',
   revision: 0, // bumped after every successful change
   uploading: 0, // uploads in flight (the window warns before quitting with one running)
+  downloading: 0, // Drive downloads in flight (Download… of a file or an old version), shown in the transfer panel too
   on(ev, fn) { listeners[ev].add(fn); return () => listeners[ev].delete(fn); },
   emit(ev, ...a) { for (const fn of [...listeners[ev]]) { try { fn(...a); } catch (e) { console.error(e); } } },
 
@@ -18,8 +20,15 @@ export const api = {
   // { quiet: true } keeps errors out of the toast; { readOnly } marks a POST that changes nothing.
   async request(method, path, body, { readOnly = false, quiet = false, signal, raw = false } = {}) {
     const upload = path === '/api/files/upload';
+    const download = method === 'POST' && /^\/api\/files\/[0-9a-f-]{36}\/(versions\/[0-9a-f-]{36}\/)?save$/.test(path);
     if (upload) this.uploading++;
-    try { return await this.send(method, path, body, { readOnly, quiet, signal, raw }); } finally { if (upload) this.uploading--; }
+    if (download) this.downloading++;
+    if (upload || download) this.emit('transfer', 'start');
+    try { return await this.send(method, path, body, { readOnly, quiet, signal, raw }); } finally {
+      if (upload) this.uploading--;
+      if (download) this.downloading--;
+      if (upload || download) this.emit('transfer', 'end');
+    }
   },
   async send(method, path, body, { readOnly, quiet, signal, raw }) {
     let res;
