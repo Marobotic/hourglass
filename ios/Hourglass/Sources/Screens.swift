@@ -1031,7 +1031,7 @@ private struct AlarmRulesRow: View {
             let skips: [SkipRange] = a.skips ?? []
             HStack(spacing: 6) {
                 T(line, 13, H.gold, lines: 1)
-                ForEach(Array(skips.indices), id: .self) { i in
+                ForEach(Array(skips.indices), id: \.self) { i in
                     if (skips[i].to.isEmpty ? skips[i].from : skips[i].to) >= today {
                         removeButton(i, skips)
                     }
