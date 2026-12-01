@@ -109,7 +109,13 @@ async function boot() {
     listenDrops();
     // The window starts hidden so it never flashes white; show it once the shell is drawn. Warmed up
     // at sign-in (--hidden), it stays in the tray until Hourglass is opened.
-    if (!hidden) requestAnimationFrame(() => invoke('show_window'));
+    // WebKitGTK (Linux) runs no animation frames in a window that was never shown: a timer backs the frame up.
+    if (!hidden) {
+      let shown = false;
+      const showOnce = () => { if (!shown) { shown = true; invoke('show_window'); } };
+      requestAnimationFrame(showOnce);
+      setTimeout(showOnce, 120);
+    }
   }
   document.addEventListener('keydown', onKey);
   document.addEventListener('contextmenu', (e) => { if (!e.target.closest('input, textarea, [contenteditable], .selectable')) e.preventDefault(); });

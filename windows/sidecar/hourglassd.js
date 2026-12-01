@@ -1471,7 +1471,7 @@ function waitForShow(since) {
 
 // The Tauri window (0.3) first; the Qt one while an older install still has it.
 function windowExe() {
-  for (const p of ["window/Hourglass.exe", "qt/bin/Hourglass.exe", "qt/bin/qml.exe", "qt/qml.exe"]) {
+  for (const p of ["window/Hourglass.exe", "window/hourglass", "qt/bin/Hourglass.exe", "qt/bin/qml.exe", "qt/qml.exe"]) {
     const f = join(APP_ROOT, p);
     if (existsSync(f)) return f;
   }
@@ -1484,7 +1484,7 @@ function openWindow({ hidden = false } = {}) {
   if (process.env.HOURGLASS_TEST_WINDOW === "1") return { started: true };
   const exe = windowExe();
   if (!exe) return { error: "the Hourglass window is missing" };
-  const tauri = /[\\/]window[\\/]Hourglass(\.exe)?$/.test(exe);
+  const tauri = /[\\/]window[\\/]hourglass(\.exe)?$/i.test(exe);
   // Qt: menus=native, or Qt's own tray menu opens and Windows closes it at once
   // (the app is not in the foreground); the native one stays up like any tray menu.
   const args = tauri
@@ -1754,7 +1754,8 @@ createServer((req, res) => {
 }).listen(PORT, "127.0.0.1", async () => {
   log(`hourglassd on http://127.0.0.1:${PORT} (data ${DATA_DIR}, tz ${service.tz})`);
   // Only the Tauri window warms up hidden (the Qt one has no --hidden).
-  if (WIN && windowExe()?.match(/[\\/]window[\\/]Hourglass\.exe$/)) openWindow({ hidden: true });
+  // Linux too (the Tauri window at linux/window/hourglass): a warm window makes opening Hourglass instant.
+  if (windowExe()?.match(/[\\/]window[\\/]hourglass(\.exe)?$/i)) openWindow({ hidden: true });
   try {
     await adoptToken();
     await loadCredentials();
