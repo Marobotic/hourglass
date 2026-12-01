@@ -1,6 +1,6 @@
 // Session, event and course sheets: ports of SessionDialog.qml, EventDialog.qml and CourseDialog.qml.
 import { h, icon, swap } from '../dom.js';
-import { noteCard } from './parts.js';
+import { noteCard, roomTag } from './parts.js';
 
 // ---- one occurrence: its notes, its mark, and actions for that date ----
 export function session(ctx, occ) {
@@ -34,9 +34,9 @@ export function session(ctx, occ) {
 
   const s = kit.sheet({
     title: occ.title,
-    subtitle: [U.longDate(occ.date), U.range(occ.start_time, occ.end_time), occ.location].filter(Boolean).join('  ·  '),
+    subtitle: [U.longDate(occ.date), U.range(occ.start_time, occ.end_time)].filter(Boolean).join('  ·  '),
     body: [
-      h('div', { class: 'row' }, kit.chip(U.kindLabel(occ.kind), { tint: occ.color }), occ.course_code ? kit.chip(occ.course_code) : null),
+      h('div', { class: 'row' }, kit.chip(U.kindLabel(occ.kind), { tint: occ.color }), occ.course_code ? kit.chip(occ.course_code) : null, roomTag(occ.location, occ.color)),
       teachers.length ? h('div', { class: 'row muted' }, icon('person'), teachers.join(', ')) : null,
       kit.section('This day'),
       h('div', { class: 'row wrap' }, markSeg, markHint),

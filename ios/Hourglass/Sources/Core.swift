@@ -57,6 +57,42 @@ struct Note: Codable, Identifiable, Hashable {
     var dirty: Int? = 0
 }
 
+// A skipped date range, inclusive, YYYY-MM-DD in the app's home zone (alarms and reminders).
+struct SkipRange: Codable, Hashable {
+    var from: String
+    var to: String
+}
+
+// Skip rules shared by alarms and reminders (patch 0.5): never on a skipped
+// date, never after `until`. Missing fields (older rows) mean none.
+enum SkipRules {
+    static func skipped(_ day: String, _ skips: [SkipRange]?, _ until: String?) -> Bool {
+        if let u = until, !u.isEmpty, day > u { return true }
+        return (skips ?? []).contains { day >= $0.from && day <= ($0.to.isEmpty ? $0.from : $0.to) }
+    }
+    // "Skips today", "Skips 14–20 Dec", "Until 31 Jan": the short line under an alarm or reminder.
+    static func line(_ skips: [SkipRange]?, _ until: String?, today: String) -> String? {
+        var parts: [String] = []
+        let live = (skips ?? []).filter { ($0.to.isEmpty ? $0.from : $0.to) >= today }.sorted { $0.from < $1.from }
+        if !live.isEmpty { parts.append("Skips " + live.map { label($0, today) }.joined(separator: ", ")) }
+        if let u = until, !u.isEmpty { parts.append("Until " + dayMonth(u)) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+    static func label(_ r: SkipRange, _ today: String) -> String {
+        let to = r.to.isEmpty ? r.from : r.to
+        if r.from == to { return r.from == today ? "today" : dayMonth(r.from) }
+        let a = r.from.split(separator: "-"), b = to.split(separator: "-")
+        if a.count == 3, b.count == 3, a[1] == b[1], a[0] == b[0] { return "\(Int(a[2]) ?? 0)–" + dayMonth(to) }
+        return dayMonth(r.from) + " – " + dayMonth(to)
+    }
+    static func dayMonth(_ d: String) -> String {
+        let p = d.split(separator: "-")
+        guard p.count == 3, let m = Int(p[1]), (1...12).contains(m) else { return d }
+        let names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        return "\(Int(p[2]) ?? 0) \(names[m - 1])"
+    }
+}
+
 struct Alarm: Codable, Identifiable, Hashable {
     var id: String = UUID().uuidString.lowercased()
     var label: String = ""
@@ -67,6 +103,8 @@ struct Alarm: Codable, Identifiable, Hashable {
     var lead_course_id: String?
     var lead_minutes: Int?
     var enabled: Int = 1
+    var skips: [SkipRange]?
+    var until: String?
     var updated_at: Int64 = 0
     var deleted: Int = 0
     var rev: Int64? = 0
@@ -471,6 +509,8 @@ struct Reminder: Codable, Identifiable, Hashable {
     var days: [Int] = []
     var done_at: Int64?
     var snooze_at: Int64?
+    var skips: [SkipRange]?
+    var until: String?
     var updated_at: Int64 = 0
     var deleted: Int = 0
     var rev: Int64? = 0
@@ -487,8 +527,9 @@ enum Reminders {
         if r.days.isEmpty {
             let at = r.date.map { Dates.epoch($0, r.time) }
             let done = r.done_at != nil
-            let due = done || at == nil ? nil : max(at!, snooze)
-            return ReminderState(dueAt: due, occurrence: at, overdue: !done && at != nil && at! <= now, done: done, repeats: false)
+            let off = at.map { SkipRules.skipped(Dates.dayOf($0), r.skips, r.until) } ?? false
+            let due = done || at == nil || off ? nil : max(at!, snooze)
+            return ReminderState(dueAt: due, occurrence: at, overdue: !done && !off && at != nil && at! <= now, done: done, repeats: false)
         }
         let today = Dates.dayOf(now)
         var last: Int64?
@@ -496,6 +537,7 @@ enum Reminders {
         for i in -8...8 {
             let d = Dates.add(today, i)
             if !r.days.contains(Dates.iso(d)) { continue }
+            if SkipRules.skipped(d, r.skips, r.until) { continue }
             let t = Dates.epoch(d, r.time)
             if t <= now { last = t } else if upcoming == nil { upcoming = t }
         }
@@ -514,6 +556,7 @@ enum Reminders {
         for i in 0...9 where out.count < limit {
             let d = Dates.add(today, i)
             if !r.days.contains(Dates.iso(d)) { continue }
+            if SkipRules.skipped(d, r.skips, r.until) { continue }
             let t = Dates.epoch(d, r.time)
             if t > now && !out.contains(t) && t > (s.dueAt ?? 0) { out.append(t) }
         }
@@ -567,13 +610,15 @@ enum Alarms {
             if evs.isEmpty { return nil }
             let lead = Int64(a.lead_minutes ?? 10) * 60_000
             let cmap = Dictionary(uniqueKeysWithValues: courses.filter { $0.deleted == 0 }.map { ($0.id, $0) })
-            return Recurrence.expand(evs, cmap, today, Dates.add(today, 14)).map { $0.start_ms - lead }.first(where: { $0 > from })
+            return Recurrence.expand(evs, cmap, today, Dates.add(today, 60)).map { $0.start_ms - lead }.sorted()
+                .first(where: { $0 > from && !SkipRules.skipped(Dates.dayOf($0), a.skips, a.until) })
         }
         guard let t = a.time else { return nil }
-        if let d = a.date { let at = Dates.epoch(d, t); return at > from ? at : nil }
-        for i in 0...7 {
+        if let d = a.date { let at = Dates.epoch(d, t); return at > from && !SkipRules.skipped(Dates.dayOf(at), a.skips, a.until) ? at : nil }
+        for i in 0...90 {
             let d = Dates.add(today, i)
             if !a.days.isEmpty && !a.days.contains(Dates.iso(d)) { continue }
+            if SkipRules.skipped(d, a.skips, a.until) { continue }
             let at = Dates.epoch(d, t)
             if at > from { return at }
         }

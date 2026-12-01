@@ -3,6 +3,7 @@
 // ring is struck through in gold with Undo skip); on the right the next 48 hours and the sound.
 import { h, icon, swap } from '../dom.js';
 import { timeline } from './parts.js';
+import { rulesLine, rulesEditor, skipsToday } from './rules.js';
 
 export default {
   mount(root, ctx, arg) {
@@ -13,7 +14,8 @@ export default {
     const main = h('div', { class: 'col' });
     const rail = h('div', { class: 'rail' });
     const headCtx = h('span', { class: 'ctx' });
-    const head = ctx.head({ title: 'Alarms', mid: [timeSeg(ctx, 'alarms')], acts: [kit.btn('New alarm', () => addSheet(), { kind: 'primary', icon: 'plus' })] });
+    const skipTodayBtn = kit.btn('Skip today', () => skipToday(), { icon: 'skip', title: 'Skip every enabled alarm for today' });
+    const head = ctx.head({ title: 'Alarms', mid: [timeSeg(ctx, 'alarms')], acts: [skipTodayBtn, kit.btn('New alarm', () => addSheet(), { kind: 'primary', icon: 'plus' })] });
     head.insertBefore(headCtx, head.querySelector('.mid'));
     root.append(head, h('div', { class: 'page' }, h('div', { class: 'cols' }, main, rail)));
     const today = () => U.dayOf(state.clock);
@@ -82,6 +84,27 @@ export default {
     }
     const unskip = (a) => api.action('skip_alarm', { alarm_id: a.id, undo: true }).then(load).catch(() => null);
 
+    // ---- skip rules (patch 0.5 §2) ----
+    const allSkippedToday = () => { const on = alarms.filter((a) => a.enabled); return on.length > 0 && on.every((a) => skipsToday(a, today())); };
+    async function skipToday() {
+      const undo = allSkippedToday();
+      const r = await api.action('skip_alarms', undo ? { all: true, from: today(), to: today(), undo: true } : { all: true, from: today(), to: today() }).catch(() => null);
+      if (!r) return;
+      if (!undo) kit.toast(`Skipped ${U.plural(r.changed?.length || 0, 'alarm')} today`, { action: 'Undo', onAction: () => api.action('skip_alarms', { all: true, from: today(), to: today(), undo: true }).then(load).catch(() => null) });
+      load();
+    }
+    const removeSkip = (a, s) => api.action('skip_alarms', { alarm_ids: [a.id], from: s.from, to: s.to || s.from, undo: true }).then(load).catch(() => null);
+    function rulesSheet(a) {
+      const ed = rulesEditor(ctx, a, () => { if (save) save.disabled = !ed.valid(); });
+      let save;
+      save = kit.btn('Save', async () => {
+        const v = ed.value();
+        await api.action('set_alarm', { alarm_id: a.id, skips: v.skips, until: v.until }).catch(() => null);
+        s.close(); load();
+      }, { kind: 'primary' });
+      const s = kit.sheet({ title: a.label || 'Alarm', subtitle: 'Skip dates and end date', size: 'narrow', body: [ed.el], footer: [h('span', { class: 'grow' }), kit.btn('Cancel', () => s.close()), save] });
+    }
+
     function nextRing() {
       const on = alarms.filter((a) => a.enabled && a.next_at).sort((a, b) => a.next_at - b.next_at);
       const a = on[0];
@@ -108,6 +131,7 @@ export default {
             h('div', { class: 'tt tnum', text: time }),
             h('div', { class: 'lb ellipsis', text: a.label || (c ? c.name : 'Alarm') }),
             h('div', { class: 'ds ellipsis', text: subtitle(a) }),
+            rulesLine(U, a, today(), (s) => removeSkip(a, s)),
             skipped ? [h('div', { class: 'skipline' }, icon('skip'), h('span', {}, 'Skipped once · ', h('s', { text: `${U.shortDate(U.dayOf(a.skipped_at))} ${U.clock(a.skipped_at)}` }))),
               a.next_at ? h('div', { class: 'ds', text: `Rings again ${U.shortDate(U.dayOf(a.next_at))} ${U.clock(a.next_at)}` }) : null]
               : a.enabled && a.next_at ? h('div', { class: `ds tnum ${a === soonest ? 'soon' : ''}`, text: `Next ring ${dayWord(a.next_at)}${mins < 24 * 60 ? ' · ' + U.relative(mins) : ' · ' + U.clock(a.next_at)}` }) : null),
@@ -115,6 +139,7 @@ export default {
         h('div', { class: 'al-foot' },
           a.days?.length && !a.lead_course_id && !a.lead_event_id ? kit.days(a.days, null, { readOnly: true, small: true }) : null,
           h('span', { class: 'grow' }),
+          kit.btn('Rules', () => rulesSheet(a), { kind: 'subtle', icon: 'calendar', compact: true, title: 'Skip dates and end date' }),
           skipped ? kit.btn('Undo skip', () => unskip(a), { kind: 'ghost', icon: 'undo', compact: true })
             : a.enabled && a.next_at ? kit.btn('Skip once', () => skip(a), { kind: 'ghost', icon: 'skip', compact: true, title: `Skip only the ${dayWord(a.next_at)} ring; the alarm stays on` }) : null,
           kit.btn('', () => api.action('remove_alarm', { alarm_id: a.id }).then(load), { kind: 'subtle', icon: 'trash', compact: true, title: 'Delete alarm' })));
@@ -154,6 +179,9 @@ export default {
       const key = JSON.stringify([alarms, tones.map((t) => t.id + t.selected), state.settings?.sound, U.hhmmOf(state.clock)]);
       if (key === lastKey) return;
       lastKey = key;
+      const undoAll = allSkippedToday();
+      skipTodayBtn.querySelector('.lbl').textContent = undoAll ? 'Undo skip' : 'Skip today';
+      skipTodayBtn.disabled = !undoAll && !alarms.some((a) => a.enabled);
       headCtx.textContent = `${U.plural(alarms.length, 'alarm')} · ${alarms.filter((a) => a.enabled).length} on`;
       const on = alarms.filter((a) => a.enabled && a.next_at).sort((a, b) => a.next_at - b.next_at);
       const cards = alarms.map((a) => card(a, on[0]));

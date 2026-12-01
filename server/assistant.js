@@ -1,9 +1,9 @@
-// The assistant tab. Common requests ("alarm in 30 minutes", "when is Sara's
-// birthday") are answered at once by quick.js, without a model. Everything
-// else goes to the engine the user picked (engines.js): opencode's free models
-// (the default, `opencode run`), Claude or another API with the user's key
-// (called directly, tools run in this process), or Claude Code on the user's
-// Claude subscription. Every action comes back as a card (cards.js).
+// The assistant tab. Every message goes to the engine the user picked
+// (engines.js): opencode's free models (the default, `opencode run`), OpenCode
+// Go (opencode on the user's Go key), Claude or another API with the user's key
+// (called directly, tools run in this process), or a provider's CLI on the
+// user's own plan: Claude Code (Claude), Codex (ChatGPT), Antigravity (Google).
+// Every action comes back as a card (cards.js).
 //
 // A model run costs 6-10 s before the first word (opencode starting, then the
 // free model) plus a few seconds per tool call, so every prompt carries what
@@ -43,10 +43,10 @@ import { join } from "node:path";
 import { opencodeAccountDirectories, opencodeAccountOwnedPaths, opencodeProfileEnv, opencodeRunArgs, parseOpencodeModels } from "./opencode.js";
 import { isSharedFreeQuotaError, normalizeEngineError } from "./engine-errors.js";
 import { localParts } from "../core/dates.js";
-import { quickAnswer } from "./quick.js";
 import { INSTRUCTIONS, TOOLS, needsApproval, planBlocked, runTool, toolPermission } from "./tools.js";
 import { cardsFor, trimCards } from "./cards.js";
-import { CLAUDE_MODELS, ENGINES, OPENAI_PRESETS, apiUrl, effortsFor, engineEntries, checkKey, createSettings, historyTurns, listAnthropicModels, listOpenAIModels, recordAssistantUsage, runDirect, supportsSteer, systemPrompt } from "./engines.js";
+import { agyArgs, agyMcpConfig, codexArgs, codexConfig, parseAgyLoginUrl, parseAgyModels, parseCodexDeviceLogin, parseCodexModels, readAgyEvent, readCodexEvent } from "./cli-engines.js";
+import { CLAUDE_MODELS, CLI_ENGINES, ENGINES, OPENAI_PRESETS, apiUrl, effortsFor, engineEntries, checkKey, createSettings, historyTurns, listAnthropicModels, listOpenAIModels, recordAssistantUsage, runDirect, supportsSteer, systemPrompt } from "./engines.js";
 import { deepSeekPriceState, isDeepSeekBaseUrl } from "./deepseek.js";
 import { createEventHub, createStreamMirror, trimToolValue } from "./assistant-stream.js";
 import { createQuotaState, createUsageLog } from "./assistant-usage.js";
@@ -221,6 +221,10 @@ export function createAssistant({ rootDir, publicUrl, registerKey, filePath = ()
   const claudeModelCache = new Map(); // account email -> { at, keyHash, models }
   const system = systemPrompt({ guide, instructions: INSTRUCTIONS });
   const claudeBin = process.env.HOURGLASS_CLAUDE_BIN || "/usr/local/bin/claude";
+  const codexBin = process.env.HOURGLASS_CODEX_BIN || "/usr/bin/codex";
+  const agyBin = process.env.HOURGLASS_AGY_BIN || "/usr/local/bin/agy";
+  const goModelsCache = { at: 0, list: [] };
+  const codexModelsCache = { at: 0, list: [] };
   const usage = new Map();   // email -> [timestamps]
   const running = new Map(); // email -> { child, unit, chat, message, mirror }
   // Live events, queued messages, quota state and the usage ledger for each account.
@@ -239,6 +243,9 @@ export function createAssistant({ rootDir, publicUrl, registerKey, filePath = ()
   const modelName = (cfg) => {
     if (cfg.engine === "free") return cfg.model && cfg.model.startsWith("opencode/") ? cfg.model : models[0];
     if (cfg.engine === "anthropic" || cfg.engine === "claude") return cfg.model || CLAUDE_MODELS[0].id;
+    if (cfg.engine === "opencode_go") return cfg.model || goDefault();
+    if (cfg.engine === "codex") return cfg.model || codexModels()[0]?.id || "codex";
+    if (cfg.engine === "agy") return cfg.model || "Antigravity";
     return cfg.model;
   };
   const withEfforts = (list, engine, base_url) => list.map((item) => ({ ...item, efforts: item.efforts || effortsFor(engine, item.id, base_url) }));
@@ -338,7 +345,28 @@ export function createAssistant({ rootDir, publicUrl, registerKey, filePath = ()
       saveChat(t, chat);
       return { pending: true, ...action, message: `Waiting for the user to approve: ${action.summary}` };
     }
-    return runTool(t.service, name, args);
+    if (!live?.serverCards || !live.message) return runTool(t.service, name, args);
+    // Codex and Antigravity: the tool rows and cards come from here, as each tool runs.
+    const message = live.message;
+    const e = { call_id: randomBytes(6).toString("hex"), tool: name, status: "running", started_at: Date.now(), input: trimToolValue(args) };
+    message.tools.push(e);
+    step(message, toolLabel(name, "running"));
+    syncLive(t, message);
+    try {
+      const result = runTool(t.service, name, args);
+      Object.assign(e, { status: "completed", ended_at: Date.now(), output: trimToolValue(result) });
+      e.duration_ms = e.ended_at - e.started_at;
+      const made = cardsFor(t.service, name, args, result);
+      const fileCard = made.find((card) => card.kind === "file");
+      if (fileCard?.diff) e.diff = fileCard.diff;
+      message.cards = trimCards([...(message.cards || []), ...made]);
+      return result;
+    } catch (err) {
+      Object.assign(e, { status: "error", ended_at: Date.now(), output: trimToolValue(err.message) });
+      throw err;
+    } finally {
+      syncLive(t, message);
+    }
   }
 
   /**
@@ -349,6 +377,7 @@ export function createAssistant({ rootDir, publicUrl, registerKey, filePath = ()
    */
   function context(t) {
     const s = t.service;
+    const rules = (r) => `${r.skips?.length ? `, skips ${r.skips.map((k) => (k.to && k.to !== k.from ? `${k.from}..${k.to}` : k.from)).join(", ")}` : ""}${r.until ? `, until ${r.until}` : ""}`;
     const tz = s.tz || "UTC";
     const now = Date.now();
     const here = localParts(now, tz);
@@ -369,7 +398,7 @@ export function createAssistant({ rootDir, publicUrl, registerKey, filePath = ()
       return out;
     });
     section("Today", () => s.schedule({ from: here.date, to: here.date }).occurrences
-      .map((o) => `- ${o.start_time}-${o.end_time} ${o.title}${o.mark ? ` [${o.mark}]` : ""} (event ${o.event_id})`));
+      .map((o) => `- ${o.start_time}-${o.end_time} ${o.title}${o.location ? ` in ${o.location}` : ""}${o.mark ? ` [${o.mark}]` : ""} (event ${o.event_id})`));
     section("Courses", () => s.listCourses().map((c) => `- ${c.name}${c.code ? ` (${c.code})` : ""}: id ${c.id}, ${c.note_count} notes${c.next ? `, next ${c.next.date} ${c.next.start_time}` : ""}`));
     section("The user's own events (not lectures), soonest first", () => {
       const { events, count } = s.findEvents({ personal: true, limit: 30 });
@@ -379,11 +408,11 @@ export function createAssistant({ rootDir, publicUrl, registerKey, filePath = ()
     });
     section("Alarms", () => s.listAlarms().slice(0, 12).map((a) => {
       const next = a.next_at ? localParts(a.next_at, tz) : null;
-      return `- ${a.label}${a.enabled ? "" : " (off)"}: ${a.lead_minutes ? `${a.lead_minutes} min before sessions` : a.days?.length ? `${a.time} on days ${a.days.join(",")}` : `${a.time}${a.date ? ` on ${a.date}` : ""}`}${next ? `, next ${next.date} ${next.time}` : ""}${a.skipped_at ? `, skipped once at ${localParts(a.skipped_at, tz).date} ${localParts(a.skipped_at, tz).time}` : ""} (alarm ${a.id})`;
+      return `- ${a.label}${a.enabled ? "" : " (off)"}: ${a.lead_minutes ? `${a.lead_minutes} min before sessions` : a.days?.length ? `${a.time} on days ${a.days.join(",")}` : `${a.time}${a.date ? ` on ${a.date}` : ""}`}${next ? `, next ${next.date} ${next.time}` : ""}${a.skipped_at ? `, skipped once at ${localParts(a.skipped_at, tz).date} ${localParts(a.skipped_at, tz).time}` : ""}${rules(a)} (alarm ${a.id})`;
     }));
     section("Reminders (not done)", () => s.listReminders({ include_done: false }).slice(0, 12).map((r) => {
       const due = r.due_at ? localParts(r.due_at, tz) : null;
-      return `- ${r.label}: ${r.days?.length ? `${r.time} on days ${r.days.join(",")}` : `${r.time} on ${r.date}`}${r.overdue ? " (overdue)" : ""}${due ? `, shows ${due.date} ${due.time}` : ""} (reminder ${r.id})`;
+      return `- ${r.label}: ${r.days?.length ? `${r.time} on days ${r.days.join(",")}` : `${r.time} on ${r.date}`}${r.overdue ? " (overdue)" : ""}${due ? `, shows ${due.date} ${due.time}` : ""}${rules(r)} (reminder ${r.id})`;
     }));
     section("Timers", () => s.listTimers().map((x) => `- ${x.label}: ${x.state}, ${x.remaining_s}s left (timer ${x.id})`));
     section("Recent notes", () => s.getNotes({ limit: 8 }).map((n) => `- "${n.title || "Untitled"}"${n.course_name ? ` in ${n.course_name}` : ""}${n.session_date ? ` for ${n.session_date}` : ""} (note ${n.id})`));
@@ -575,6 +604,74 @@ export function createAssistant({ rootDir, publicUrl, registerKey, filePath = ()
     return freeModels;
   }
 
+  // --- the plan engines' homes and model lists --------------------------------------
+
+  const codexHome = (dirs) => join(dirs.home, ".codex");
+  const agyMarker = (dirs) => join(dirs.dir, "agy_signed_in");
+  const agyModelsFile = (dirs) => join(dirs.dir, "agy_models.json");
+  /** Files a sign-in made as the server's user belong to the sandbox user, which runs the CLI. */
+  function chownTree(path) {
+    if (sandboxIds && existsSync(path)) spawnSync("chown", ["-R", `${sandboxIds.uid}:${sandboxIds.gid}`, path], { timeout: 30000 });
+  }
+  function signedIn(t, engine) {
+    try {
+      const dirs = accountDir(t);
+      if (engine === "codex") return existsSync(join(codexHome(dirs), "auth.json"));
+      if (engine === "agy") return existsSync(agyMarker(dirs));
+    } catch {}
+    return false;
+  }
+  /** A scratch profile for listing models, outside any account. */
+  function scratchProfile(name) {
+    const dir = join(accountsDir, name);
+    const profile = { dir, home: join(dir, "home"), work: dir, config: join(dir, "config"), data: join(dir, "data"), state: join(dir, "state"), cache: join(dir, "cache"), temp: join(dir, "temp") };
+    for (const p of [profile.home, profile.config, profile.data, profile.state, profile.cache, profile.temp]) mkdirSync(p, { recursive: true, mode: 0o700 });
+    return profile;
+  }
+  /** OpenCode Go's models, from opencode's own catalogue (it lists them once a Go key is set). */
+  function goModels() {
+    if (Date.now() - goModelsCache.at < 6 * 3600_000 && goModelsCache.list.length) return goModelsCache.list;
+    try {
+      const viaNode = /\.m?js$/.test(bin);
+      const profile = scratchProfile(".go-models-home");
+      mkdirSync(join(profile.data, "opencode"), { recursive: true, mode: 0o700 });
+      writeFileSync(join(profile.data, "opencode", "auth.json"), JSON.stringify({ "opencode-go": { type: "api", key: "listing-only" } }), { mode: 0o600 });
+      const configFile = join(profile.dir, "opencode.json");
+      if (!existsSync(configFile)) writeFileSync(configFile, JSON.stringify({ $schema: "https://opencode.ai/config.json" }), { mode: 0o600 });
+      const r = spawnSync(viaNode ? process.execPath : bin, viaNode ? [bin, "models", "opencode-go"] : ["models", "opencode-go"], { encoding: "utf8", timeout: 30000, cwd: profile.home, env: opencodeProfileEnv(profile) });
+      const list = r.status === 0 ? r.stdout.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^opencode-go\/\S+$/.test(l)) : [];
+      if (list.length) Object.assign(goModelsCache, { at: Date.now(), list });
+    } catch {}
+    return goModelsCache.list;
+  }
+  function goDefault() {
+    const list = goModels();
+    return ["opencode-go/kimi-k3", "opencode-go/glm-5.3", "opencode-go/deepseek-v4-pro"].find((m) => list.includes(m)) || list[0] || "opencode-go/kimi-k3";
+  }
+  /** The models a ChatGPT plan offers in Codex (`codex debug models`). */
+  function codexModels() {
+    if (Date.now() - codexModelsCache.at < 6 * 3600_000 && codexModelsCache.list.length) return codexModelsCache.list;
+    if (!existsSync(codexBin)) return [];
+    try {
+      const profile = scratchProfile(".codex-models-home");
+      const r = spawnSync(codexBin, ["debug", "models"], { encoding: "utf8", timeout: 30000, cwd: profile.home, env: { PATH: process.env.PATH, HOME: profile.home, CODEX_HOME: profile.home } });
+      const list = r.status === 0 ? parseCodexModels(r.stdout) : [];
+      if (list.length) Object.assign(codexModelsCache, { at: Date.now(), list });
+    } catch {}
+    return codexModelsCache.list;
+  }
+  /** Antigravity's models need a signed-in account: listed at sign-in and kept. */
+  function agyModels(t, { refresh = false } = {}) {
+    const dirs = accountDir(t);
+    if (!refresh) { try { const list = JSON.parse(readFileSync(agyModelsFile(dirs), "utf8")); if (list.length) return list; } catch {} }
+    if (!existsSync(agyBin) || !existsSync(agyMarker(dirs))) return [];
+    const r = spawnSync(agyBin, ["models"], { encoding: "utf8", timeout: 60000, cwd: dirs.home, env: { PATH: process.env.PATH, HOME: dirs.home, TERM: "dumb", NO_COLOR: "1" } });
+    chownTree(join(dirs.home, ".gemini"));
+    const list = r.status === 0 ? parseAgyModels(r.stdout) : [];
+    if (list.length) writeFileSync(agyModelsFile(dirs), JSON.stringify(list), { mode: 0o600 });
+    return list;
+  }
+
   /** Pictures attached to this message, for engines that take them inline. */
   function pictureData(t, files) {
     const out = [];
@@ -699,6 +796,92 @@ export function createAssistant({ rootDir, publicUrl, registerKey, filePath = ()
     });
   }
 
+  /**
+   * Codex or Antigravity on the user's own plan, in the sandbox, reaching
+   * Hourglass through the account's MCP link. Tool rows and cards are made by
+   * mcpTool as the tools run (serverCards), so only the text is read here.
+   */
+  function runCli(t, chat, message, text, files, cfg) {
+    const kind = cfg.engine;
+    const label = kind === "codex" ? "Codex" : "Antigravity";
+    const dirs = accountDir(t);
+    const mcpUrl = `${mcpBase}/mcp/${keyOf(t)}`;
+    const history = historyTurns(chat, chat.messages.length - 2).map((m) => `${m.role === "user" ? "User" : "You"}: ${m.content}`).join("\n");
+    const modeSystem = `${system}\n\nPermission mode for this chat: ${chat.mode || "auto"}. In ask mode, propose every change and wait for the user to Apply it. Never claim a proposed action was already done.\nUse only the hourglass MCP tools for the user's data; do not use a shell or files.`;
+    const prompt = `<instructions>\n${modeSystem}\n</instructions>\n\n${history ? `The conversation so far:\n${history}\n\n` : ""}${userTurn(t, text, files)}`;
+    let program, args, env, visible = [], stdin = "";
+    if (kind === "codex") {
+      if (!existsSync(codexBin)) return Promise.resolve({ error: "Codex isn't installed on the server yet." });
+      const home = codexHome(dirs);
+      if (!existsSync(join(home, "auth.json"))) return Promise.resolve({ error: "Sign in with ChatGPT in the assistant's settings first.", kind: "auth" });
+      writeFileSync(join(home, "config.toml"), codexConfig(mcpUrl), { mode: 0o600 });
+      chownTree(home);
+      program = codexBin;
+      args = codexArgs({ model: cfg.model, effort: cfg.effort });
+      env = { ...opencodeProfileEnv(dirs), CODEX_HOME: home };
+      stdin = prompt;
+    } else {
+      if (!existsSync(agyBin)) return Promise.resolve({ error: "Antigravity isn't installed on the server yet." });
+      if (!existsSync(agyMarker(dirs))) return Promise.resolve({ error: "Sign in with Google in the assistant's settings first.", kind: "auth" });
+      const cfgDir = join(dirs.home, ".gemini", "config");
+      mkdirSync(cfgDir, { recursive: true, mode: 0o700 });
+      writeFileSync(join(cfgDir, "mcp_config.json"), agyMcpConfig(mcpUrl), { mode: 0o600 });
+      chownTree(join(dirs.home, ".gemini"));
+      program = agyBin;
+      args = [...agyArgs({ model: cfg.model, effort: cfg.effort }), "-p", prompt];
+      env = { ...opencodeProfileEnv(dirs), TERM: "dumb", NO_COLOR: "1" };
+      try { const m = realpathSync(agyBin).match(/^\/opt\/[^/]+/); if (m) visible = [m[0]]; } catch {}
+    }
+    const unit = `hourglass-assistant-${sha(t.email || "owner").slice(0, 8)}-${randomBytes(4).toString("hex")}`;
+    const { file, args: cmdArgs, options } = command(dirs, unit, args, program, env, visible);
+    return new Promise((resolve) => {
+      const child = spawn(file, cmdArgs, { ...options, stdio: ["pipe", "pipe", "pipe"] });
+      const entry = running.get(t.email);
+      if (entry) Object.assign(entry, { child, unit });
+      let buffer = "", stderr = "", plain = "", error = null, anything = false, started = false;
+      const timer = setTimeout(() => stop(t), (RUN_SECONDS + 10) * 1000);
+      const began = Date.now();
+      const onLine = (line) => {
+        if (!line.trim()) return;
+        let ev;
+        try { ev = JSON.parse(line); } catch { plain += line + "\n"; return; }
+        if (!started) { started = true; step(message, `${label} started (${Math.round((Date.now() - began) / 100) / 10} s)`); }
+        const r = kind === "codex" ? readCodexEvent(ev) : readAgyEvent(ev);
+        if (!r) return;
+        if (r.thinking?.trim()) step(message, `Thinking: ${r.thinking.trim().slice(0, 240)}`);
+        if (r.text) { message.text = r.text.trim(); anything = true; }
+        if (r.delta) { message.text = (message.text || "") + r.delta; anything = true; }
+        if (r.final) { message.text = r.final; anything = true; }
+        if (r.usage) recordAssistantUsage(message, r.usage, cfg.metadata);
+        if (r.error) error = r.error;
+        syncLive(t, message);
+      };
+      child.stdout.on("data", (d) => {
+        buffer += d;
+        let nl;
+        while ((nl = buffer.indexOf("\n")) >= 0) { const line = buffer.slice(0, nl); buffer = buffer.slice(nl + 1); onLine(line); }
+      });
+      child.stderr.on("data", (d) => { stderr = (stderr + d).slice(-3000); });
+      child.on("error", (e) => { error = `could not start ${label}: ${e.message}`; });
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        if (buffer.trim()) onLine(buffer);
+        // Plain text output (a CLI that ignored the JSON format) is still the answer.
+        if (!message.text?.trim() && plain.trim() && !code) { message.text = plain.trim(); anything = true; }
+        const raw = error || stderr;
+        let kindOf = null;
+        if (!anything && /not signed in|authentication required|unauthori[sz]ed|\b401\b|sign in again|refresh token|log ?in/i.test(raw || "")) {
+          error = kind === "codex" ? "Your ChatGPT sign-in has expired. Sign in again in the assistant's settings." : "Your Google sign-in has expired. Sign in again in the assistant's settings.";
+          kindOf = "auth";
+        }
+        if (!error && !anything && !message.tools.length) error = code ? `${label} exited (${code})${stderr ? ": " + stderr.trim().slice(-200) : ""}` : "no reply";
+        if (error && anything) error = null; // it answered; a late warning is not the reply
+        resolve({ error, anything, kind: kindOf, rawError: raw });
+      });
+      child.stdin.end(stdin);
+    });
+  }
+
   function prepareWorkspace(t, files) {
     const dirs = accountDir(t), root = join(dirs.work, "files");
     rmSync(root, { recursive: true, force: true }); mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -815,6 +998,27 @@ export function createAssistant({ rootDir, publicUrl, registerKey, filePath = ()
       saveChat(t, chat);
       return;
     }
+    if (cfg.engine === "codex" || cfg.engine === "agy") {
+      const entry = running.get(t.email);
+      if (entry) entry.serverCards = true;
+      step(message, `Starting ${cfg.engine === "codex" ? "Codex" : "Antigravity"} (${modelName(cfg)}) on your plan…`);
+      let r;
+      try { r = await runCli(t, chat, message, text, files, cfg); }
+      finally { if (entry) entry.serverCards = false; }
+      if (!running.has(t.email)) message.error = message.error || "Stopped.";
+      else if (r.error) {
+        log(`assistant (${t.email || "owner"}, ${cfg.engine}): ${rawErrorText(r.rawError || r.error).slice(0, 500)}`);
+        const normalized = r.kind === "auth" ? { message: r.error, kind: "auth" } : normalizeEngineError(r.error, { provider: cfg.engine, timeZone: timeZoneOf(t) });
+        message.error = normalized.message;
+        message.error_kind = normalized.kind;
+        message.error_resets_at = normalized.resets_at || null;
+      } else { message.model = modelName(cfg); step(message, "Done"); }
+      if (message.pending_actions?.some((a) => a.status === "pending") && !/approval|apply/i.test(message.text || "")) message.text = `${message.text ? message.text.trim() + "\n\n" : ""}This reply has changes waiting for your approval.`;
+      if (!message.text && !message.tools.length && !message.error) message.error = "No reply.";
+      syncLive(t, message);
+      saveChat(t, chat);
+      return;
+    }
     return runFree(t, chat, message, text, fresh, files, cfg);
   }
 
@@ -831,19 +1035,29 @@ export function createAssistant({ rootDir, publicUrl, registerKey, filePath = ()
     // Pictures go to the model itself, on a model that can see.
     const pictures = staged.filter(isPicture).map((f) => f.path);
     // The picked model first; the others only if it fails.
-    const picked = cfg.model && cfg.model.startsWith("opencode/") ? cfg.model : null;
-    const order = pictures.length ? visionModels : picked ? [picked, ...models.filter((m) => m !== picked)] : models;
+    // OpenCode Go: opencode on the user's Go key, the one model they picked.
+    const go = cfg.engine === "opencode_go";
+    if (go) {
+      const key = cfg.keys.opencode_go;
+      if (!key) { message.error = "Paste your OpenCode Go API key in the assistant's settings first."; message.error_kind = "auth"; syncLive(t, message); saveChat(t, chat); return; }
+      const authDir = join(dirs.data, "opencode");
+      mkdirSync(authDir, { recursive: true, mode: 0o700 });
+      writeFileSync(join(authDir, "auth.json"), JSON.stringify({ "opencode-go": { type: "api", key } }), { mode: 0o600 });
+      chownTree(authDir);
+    }
+    const picked = go ? cfg.model || goDefault() : cfg.model && cfg.model.startsWith("opencode/") ? cfg.model : null;
+    const order = go ? [picked] : pictures.length ? visionModels : picked ? [picked, ...models.filter((m) => m !== picked)] : models;
     const errors = [];
     let lastNormalized = null;
     for (const model of order) {
       const unit = `hourglass-assistant-${sha(t.email || "owner").slice(0, 8)}-${randomBytes(4).toString("hex")}`;
-      step(message, `${errors.length ? "Trying" : "Asking"} ${model.replace(/^opencode\//, "")} (free)…`);
+      step(message, `${errors.length ? "Trying" : "Asking"} ${model.replace(/^opencode(-go)?\//, "")} (${go ? "OpenCode Go" : "free"})…`);
       let r;
       let normalized;
       for (let attempt = 0; attempt < 2; attempt++) {
-        r = await runOnce(t, dirs, chat, message, promptFor(!chat.session), model, unit, pictures, cfg.effort);
+        r = await runOnce(t, dirs, chat, message, promptFor(!chat.session), model, unit, pictures, go ? null : cfg.effort);
         if (!r.error) break;
-        normalized = normalizeEngineError(r.failure || r.error, { provider: "free", timeZone: timeZoneOf(t) });
+        normalized = normalizeEngineError(r.failure || r.error, { provider: go ? "opencode_go" : "free", timeZone: timeZoneOf(t) });
         lastNormalized = normalized;
         if (r.anything || !["network", "overloaded"].includes(normalized.kind) || attempt > 0) break;
         await retryPause();
@@ -1118,6 +1332,136 @@ export function createAssistant({ rootDir, publicUrl, registerKey, filePath = ()
     return { start, exchange, status, beginChecking, fail, connected, cancel };
   })();
 
+  // --- signing in to ChatGPT (Codex) and Google (Antigravity) ------------------------
+  //
+  // Codex: `codex login --device-auth` prints a link and a one-time code; the
+  // user enters the code on that page and Codex saves auth.json by itself.
+  // Antigravity: the first `agy` run (in a pty) offers Google OAuth, prints a
+  // Google link and waits for the code that page shows; given the code it keeps
+  // the sign-in in the account's home. Both write into the account's own home,
+  // which the sandbox user then owns.
+  function cliLogin(kind) {
+    const live = new Map(); // account -> { child, out, state, message, url, code, timer, dirs }
+    const name = kind === "codex" ? "ChatGPT" : "Google";
+    const end = (l) => { clearTimeout(l.timer); try { l.child?.kill("SIGKILL"); } catch {} if (l.tmp) try { rmSync(l.tmp, { recursive: true, force: true }); } catch {} };
+    function cancel(t) { const l = live.get(accountKey(t)); if (l) { end(l); live.delete(accountKey(t)); } }
+    function status(t) {
+      const l = live.get(accountKey(t));
+      if (l) return { state: l.state, message: l.message || "" };
+      return signedIn(t, kind) ? { state: "connected", message: `Connected to ${name}` } : { state: "idle", message: "" };
+    }
+    function set(l, state, message) { l.state = state; l.message = message; }
+    function connected(t, l) {
+      set(l, "connected", kind === "codex" ? "Connected to your ChatGPT plan" : "Connected to your Google AI plan");
+      end(l);
+      log(`${kind} login (${t.email || "owner"}): connected`);
+    }
+    function fail(t, l, message) {
+      set(l, "error", message);
+      end(l);
+      log(`${kind} login (${t.email || "owner"}): ${message}`);
+    }
+    function start(t) {
+      cancel(t);
+      const bin = kind === "codex" ? codexBin : agyBin;
+      if (!existsSync(bin)) return Promise.reject(new Error(`${kind === "codex" ? "Codex" : "Antigravity"} isn't installed on the server yet.`));
+      const dirs = accountDir(t);
+      const l = { dirs, out: "", state: "starting", message: "Starting sign-in…" };
+      live.set(accountKey(t), l);
+      l.timer = setTimeout(() => fail(t, l, "Sign-in took too long. Start again."), 15 * 60_000);
+      if (kind === "codex") {
+        // Into a scratch CODEX_HOME first: a failed sign-in leaves the old one as it was.
+        l.tmp = join(dirs.dir, `.codex-login-${randomBytes(4).toString("hex")}`);
+        mkdirSync(l.tmp, { recursive: true, mode: 0o700 });
+        l.child = spawn(codexBin, ["login", "--device-auth"], { cwd: l.tmp, env: { PATH: process.env.PATH, HOME: l.tmp, CODEX_HOME: l.tmp, NO_COLOR: "1" }, stdio: ["ignore", "pipe", "pipe"] });
+        l.child.on("close", (code) => {
+          if (live.get(accountKey(t)) !== l || l.state === "error") return;
+          const auth = join(l.tmp, "auth.json");
+          if (code === 0 && existsSync(auth)) {
+            const home = codexHome(dirs);
+            mkdirSync(home, { recursive: true, mode: 0o700 });
+            copyFileSync(auth, join(home, "auth.json"));
+            chownTree(home);
+            connected(t, l);
+          } else fail(t, l, `ChatGPT sign-in did not finish.${l.out ? " " + stripTerminalSequences(l.out).trim().split("\n").slice(-2).join(" ").slice(0, 200) : ""}`);
+        });
+      } else {
+        l.child = spawn("script", ["-qfc", `stty cols 4000 rows 50; exec ${agyBin}`, "/dev/null"], { cwd: dirs.home, env: { PATH: process.env.PATH, HOME: dirs.home, TERM: "xterm-256color" }, stdio: ["pipe", "pipe", "pipe"] });
+        l.child.on("close", () => { if (live.get(accountKey(t)) === l && ["starting", "waiting_code"].includes(l.state)) fail(t, l, "Antigravity closed before the sign-in finished. Start again."); });
+      }
+      l.child.stdout.on("data", (d) => { l.out = (l.out + d).slice(-200_000); });
+      l.child.stderr.on("data", (d) => { l.out = (l.out + d).slice(-200_000); });
+      l.child.on("error", (e) => fail(t, l, e.message));
+      return new Promise((resolve, reject) => {
+        const began = Date.now();
+        let chose = false;
+        const poll = setInterval(() => {
+          if (live.get(accountKey(t)) !== l || l.state === "error") { clearInterval(poll); return reject(new Error(l.message || "Sign-in was cancelled.")); }
+          if (kind === "codex") {
+            const found = parseCodexDeviceLogin(l.out);
+            if (found) { clearInterval(poll); Object.assign(l, found); set(l, "waiting_device", "Enter the code on the OpenAI page"); return resolve(found); }
+          } else {
+            // The first screen asks for a login method: Google OAuth is the first one.
+            if (!chose && (/login method|Google OAuth/i.test(stripTerminalSequences(l.out)) || Date.now() - began > 8000)) { chose = true; l.child.stdin.write("\r"); }
+            const url = parseAgyLoginUrl(l.out);
+            if (url) { clearInterval(poll); l.url = url; set(l, "waiting_code", "Paste the code from the Google page"); return resolve({ url }); }
+          }
+          if (Date.now() - began > 45_000) { clearInterval(poll); fail(t, l, `${kind === "codex" ? "Codex" : "Antigravity"} didn't start its sign-in. Try again in a moment.`); reject(new Error(l.message)); }
+        }, 250);
+      });
+    }
+    // Antigravity only: the code from the Google page goes to the waiting CLI,
+    // then a model list (which needs a signed-in account) proves it worked.
+    function exchange(t, code) {
+      const l = live.get(accountKey(t));
+      if (kind !== "agy") return Promise.reject(new Error("This sign-in has no code to paste: enter the code on the OpenAI page."));
+      if (!l || !l.child || childHasExited(l.child)) return Promise.reject(new Error("Sign-in was cancelled or expired. Start again."));
+      const value = String(code || "").trim();
+      if (value.length < 8) return Promise.reject(new Error("Paste the code from the Google page."));
+      let pasted = value;
+      try { const u = new URL(value); pasted = u.searchParams.get("code") || value; } catch {}
+      set(l, "connecting", "Connecting to Google…");
+      const before = l.out.length;
+      l.child.stdin.write("\x1b[200~" + pasted.replace(/\s+/g, "") + "\x1b[201~");
+      setTimeout(() => { if (!childHasExited(l.child)) l.child.stdin.write("\r"); }, 500);
+      return new Promise((resolve, reject) => {
+        const began = Date.now();
+        const poll = setInterval(() => {
+          const after = stripTerminalSequences(l.out.slice(before));
+          const done = /signed in|logged in|success|welcome back|how can i help|ask anything|type a message/i.test(after) || childHasExited(l.child) || Date.now() - began > 25_000;
+          if (!done) return;
+          clearInterval(poll);
+          if (/invalid|expired|error|denied|failed/i.test(after) && !/signed in|logged in|success/i.test(after)) {
+            const message = `Google didn't accept that code. Start sign-in again. ${after.trim().split("\n").slice(-2).join(" ").slice(0, 160)}`;
+            fail(t, l, message);
+            return reject(new Error(message));
+          }
+          try { l.child.kill("SIGKILL"); } catch {}
+          set(l, "checking", "Checking your Google AI plan…");
+          chownTree(join(l.dirs.home, ".gemini"));
+          writeFileSync(agyMarker(l.dirs), String(Date.now()), { mode: 0o600 });
+          const list = agyModels(t, { refresh: true });
+          if (!list.length) {
+            rmSync(agyMarker(l.dirs), { force: true });
+            const message = "Antigravity is not signed in after that code. Start sign-in again.";
+            fail(t, l, message);
+            return reject(new Error(message));
+          }
+          connected(t, l);
+          resolve(true);
+        }, 400);
+      });
+    }
+    function signOut(t) {
+      cancel(t);
+      const dirs = accountDir(t);
+      if (kind === "codex") rmSync(join(codexHome(dirs), "auth.json"), { force: true });
+      else { rmSync(agyMarker(dirs), { force: true }); rmSync(agyModelsFile(dirs), { force: true }); }
+    }
+    return { start, exchange, status, cancel, signOut };
+  }
+  const cliLogins = { codex: cliLogin("codex"), agy: cliLogin("agy") };
+
   // Claude Code installed under /opt (e.g. /opt/claude-latest): the sandbox sees that folder, read-only.
   function claudeInstallDirs() {
     try { const m = realpathSync(claudeBin).match(/^\/opt\/[^/]+/); return m ? [m[0]] : []; } catch { return []; }
@@ -1295,25 +1639,6 @@ export function createAssistant({ rootDir, publicUrl, registerKey, filePath = ()
         return send(res, 202, { ok: true, queued: true, id: waiting.id, position: queueOf(t).length }), true;
       }
       const now = Date.now();
-      // The fast lane: done here at once, no model.
-      // What this chat last touched, so "remove it" or "make it 9" knows what "it" is.
-      const riskyIntent = /\b(?:remove|delete|erase|cancel|discard|clear|forget|take off|throw away|get rid of)\b/i.test(text);
-      const quick = files.length || chat.mode === "plan" || chat.mode === "ask" || (chat.mode === "auto" && riskyIntent) ? null : quickAnswer(t.service, text, chat.last || {});
-      if (quick) {
-        const user = { id: `u${now}`, role: "user", time: now, text, tools: [] };
-        const reply = { id: `a${now}`, role: "assistant", time: now, quick: true, text: quick.text, error: null, cards: quick.cards || [],
-          tools: quick.tools.map((x) => ({ tool: x.tool, status: "completed", label: toolLabel(x.tool, "completed") })) };
-        chat.messages.push(user, reply);
-        // The model hears about it next time, so "make it 9 instead" still makes sense.
-        remember(chat, quick.cards, quick.ids);
-        (chat.direct ||= []).push({ user: text, reply: quick.text });
-        chat.direct = chat.direct.slice(-6);
-        saveChat(t, chat);
-        emit(t, "message_start", { message_id: reply.id, user_message_id: user.id, at: now, quick: true });
-        emit(t, "text", { message_id: reply.id, delta: reply.text, text: reply.text });
-        emit(t, "message_end", { message_id: reply.id, text: reply.text, error: null, model: null, usage: null });
-        return send(res, 200, { ok: true, quick: true }), true;
-      }
       if (running.size >= MAX_RUNNING) return send(res, 503, { error: "The assistant is busy with other people. Try again in a moment." }), true;
       saveChat(t, chat);
       startTurn(t, chat, text, files);
@@ -1328,7 +1653,7 @@ export function createAssistant({ rootDir, publicUrl, registerKey, filePath = ()
         : models.map((id) => ({ id, name: id.replace(/^opencode\//, ""), source: "configured" })), "free");
       const claude = await claudeModelsFor(t);
       const cfg = settings.view(t);
-      return send(res, 200, { ...cfg, engines: engineEntries(cfg), claude_models: claude.models, claude_model_source: claude.source, free_models: freeList, free_model_discovery: { status: discovery.status, configured: models }, presets: OPENAI_PRESETS, claude_ready: existsSync(claudeBin) }), true;
+      return send(res, 200, { ...cfg, engines: engineEntries(cfg).map((e) => e.auth === "signin" ? { ...e, signed_in: e.id === "claude" ? !!cfg.has_key.claude : signedIn(t, e.id), ready: existsSync(e.id === "claude" ? claudeBin : e.id === "codex" ? codexBin : agyBin) } : e), claude_models: claude.models, claude_model_source: claude.source, free_models: freeList, free_model_discovery: { status: discovery.status, configured: models }, presets: OPENAI_PRESETS, claude_ready: existsSync(claudeBin) }), true;
     }
     if (path === "/api/assistant/settings" && (m === "PUT" || m === "POST")) {
       const b = await readJson(req);
@@ -1379,6 +1704,26 @@ export function createAssistant({ rootDir, publicUrl, registerKey, filePath = ()
         }
       }
       return send(res, 200, settings.save(t, { engine, model: selectedModel, base_url, key, effort })), true;
+    }
+    // Sign in with ChatGPT (Codex) or Google (Antigravity): the same routes as Claude's.
+    const cliRoute = path.match(/^\/api\/assistant\/(codex|agy)\/(login|logout)(?:\/(status|code|cancel))?$/);
+    if (cliRoute) {
+      const login = cliLogins[cliRoute[1]];
+      const [, engineId, verb, sub] = cliRoute;
+      if (verb === "logout" && m === "POST") { login.signOut(t); return send(res, 200, { ok: true }), true; }
+      if (!sub && m === "POST") {
+        try { const r = await login.start(t); log(`${engineId} login (${t.email || "owner"}): sign-in link ready`); return send(res, 200, r), true; }
+        catch (e) { return send(res, 502, { error: e.message }), true; }
+      }
+      if (sub === "status" && m === "GET") return send(res, 200, login.status(t)), true;
+      if (sub === "cancel" && m === "POST") { login.cancel(t); return send(res, 200, { ok: true }), true; }
+      if (sub === "code" && m === "POST") {
+        const b = await readJson(req);
+        const done = login.exchange(t, b.code).then(() => settings.save(t, { engine: engineId }));
+        if (b.async) { done.catch(() => {}); return send(res, 202, { ok: true }), true; }
+        try { await done; return send(res, 200, { ok: true, ...settings.view(t) }), true; }
+        catch (e) { return send(res, 400, { error: e.message }), true; }
+      }
     }
     // Sign in with Claude in the browser: the server runs Claude Code's own sign-in
     // (`claude setup-token`), the app opens its link, the user signs in on claude.com
@@ -1436,6 +1781,9 @@ export function createAssistant({ rootDir, publicUrl, registerKey, filePath = ()
         return send(res, 200, { models: withEfforts((discovery.status === "discovered" ? discovery.list : models).map((id) => ({ id, name: id.replace(/^opencode\//, "") })), "free") }), true;
       }
       if (!u.searchParams.has("base_url") && (engine === "claude" || engine === "anthropic")) return send(res, 200, await claudeModelsFor(t)), true;
+      if (engine === "codex") { const list = codexModels(); return send(res, 200, list.length ? { models: list } : { models: [], error: "Codex didn't list its models. Try again in a moment." }), true; }
+      if (engine === "agy") { const list = agyModels(t); return send(res, 200, list.length ? { models: list } : { models: [], error: "Sign in with Google first." }), true; }
+      if (engine === "opencode_go") { const list = goModels(); return send(res, 200, list.length ? { models: list.map((id) => ({ id, name: id.replace(/^opencode-go\//, ""), note: "", efforts: [] })) } : { models: [], error: "OpenCode Go's models couldn't be listed. Try again in a moment." }), true; }
       const base_url = (u.searchParams.get("base_url") || settings.view(t).base_url || OPENAI_PRESETS[0].base_url).replace(/\/+$/, "");
       const key = settings.get(t).keys[settings.keySlot("openai", base_url)];
       if (!key) return send(res, 200, { models: [], error: "Add a key for this API first." }), true;

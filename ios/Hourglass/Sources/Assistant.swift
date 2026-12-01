@@ -53,6 +53,8 @@ struct AssistantView: View {
         var short = m.replacingOccurrences(of: "opencode/", with: "").replacingOccurrences(of: "claude-", with: "")
         short = short.replacingOccurrences(of: "-(\\d+)-(\\d+)$", with: " $1.$2", options: .regularExpression)
         short = short.prefix(1).uppercased() + short.dropFirst()
+        let kind = chat["engine"] as? String ?? "free"
+        if let name = chat["engine_name"] as? String, !name.isEmpty { return name + " · " + (kind == "openai" ? (m.isEmpty ? "pick a model" : m) : (short.isEmpty ? "auto" : short)) }
         switch chat["engine"] as? String {
         case "anthropic": return "Claude API · " + short
         case "claude": return "Claude plan · " + short
@@ -130,7 +132,6 @@ struct AssistantView: View {
                     result = try await store.assistant("POST", "/message", ["text": t, "files": files, "mode": mode])
                 }
                 if (result["queued"] as? Bool) == true || (result["steer"] as? Bool) == true { pending = nil }
-                if (result["quick"] as? Bool) == true { pending = nil }
             } catch { pending = nil; editing = editId; input = text; attachments = kept; problem = error.localizedDescription }
             sending = false
             await load()
@@ -767,7 +768,7 @@ private struct ModelPickerSheet: View {
             let cfg = try await store.assistant("GET", "/settings")
             let kind: String = cfg["engine"] as? String ?? "free"
             let base: String = (cfg["base_url"] as? String ?? "").addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
-            let suffix: String = kind == "openai" ? "?base_url=" + base : "?engine=" + kind
+            let suffix: String = "?engine=" + kind + (kind == "openai" ? "&base_url=" + base : "")
             let result = try await store.assistant("GET", "/models" + suffix)
             settings = cfg
             choices = result["models"] as? [[String: Any]] ?? []

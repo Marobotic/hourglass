@@ -15,7 +15,6 @@ import { Service } from "../../core/node/service.js";
 import { dueBetween, nextAlarm, snoozeTimerId, zonedToEpoch } from "../../core/index.js";
 import { createHandler } from "../app.js";
 import { createRingRoutes } from "../ring.js";
-import { quickAnswer } from "../quick.js";
 import { INSTRUCTIONS, runTool, toolByName } from "../tools.js";
 
 const TZ = "Africa/Cairo";
@@ -69,10 +68,8 @@ const pushSnoozeTimer = (call, alarmId, when, device = "iPhone") =>
 
 test("the exact 2026-11-23 words skip one ring: the alarm stays on, next week's ring stays", async () => {
   const { store, service } = account("07:36");
-  const r = quickAnswer(service, "you can skip my alarm for today only");
-  assert.ok(r, "answered by the fast lane, not left to a model");
-  assert.deepEqual(r.tools, [{ tool: "skip_alarm", status: "completed" }]);
-  assert.match(r.text, /Skipped .*7:45 AM today, just that once: it stays on/);
+  const r = runTool(service, "skip_alarm", { alarm_id: "a-cagd" });
+  assert.equal(r.skipped_at, RING);
   const a = store.get("alarms", "a-cagd");
   assert.equal(a.enabled, 1, "not turned off for good");
   assert.equal(store.get("alarms", "a-print").enabled, 1);
@@ -87,11 +84,52 @@ test("the exact 2026-11-23 words skip one ring: the alarm stays on, next week's 
   assert.equal(s.body.stopped?.skipped, true);
 });
 
-test("\"i'm awake cancel alarm today\" (2026-11-22) is a skip too, never a turn-off", () => {
+test("\"i'm awake, no alarms today\": every alarm skips today, stays on, and rings next time", () => {
   const { store, service } = account("06:30");
-  const r = quickAnswer(service, "i’m awake cancel alarm today");
-  assert.equal(r?.tools?.[0]?.tool, "skip_alarm");
-  assert.equal(store.get("alarms", "a-cagd").enabled, 1);
+  const r = runTool(service, "skip_alarms", { all: true });
+  assert.deepEqual(r.skipped, { from: "2026-11-23", to: "2026-11-23" });
+  assert.equal(r.changed.length, 2);
+  for (const id of ["a-cagd", "a-print"]) assert.equal(store.get("alarms", id).enabled, 1);
+  assert.deepEqual(dueBetween(service.data(), service.clock(), at("2026-11-23", "23:59"), TZ), []);
+  assert.equal(nextAlarm(store.get("alarms", "a-cagd"), service.data(), service.clock(), TZ), at("2026-11-30", "07:45"));
+  // Tuesday's alarm is untouched by a Monday skip.
+  assert.equal(nextAlarm(store.get("alarms", "a-print"), service.data(), service.clock(), TZ), at("2026-11-24", "08:00"));
+  runTool(service, "skip_alarms", { all: true, undo: true });
+  assert.equal(nextAlarm(store.get("alarms", "a-cagd"), service.data(), service.clock(), TZ), RING);
+});
+
+test("every week except one: a week-long skip passes that week over and keeps the rest", () => {
+  const { store, service } = account("06:30");
+  runTool(service, "skip_alarms", { alarm_ids: ["a-cagd"], from: "2026-11-30", to: "2026-12-06" });
+  const a = store.get("alarms", "a-cagd");
+  assert.deepEqual(a.skips, [{ from: "2026-11-30", to: "2026-12-06" }]);
+  assert.equal(nextAlarm(a, service.data(), at("2026-11-23", "08:00"), TZ), at("2026-12-07", "07:45"));
+  runTool(service, "set_alarm", { alarm_id: "a-cagd", until: "2026-12-10" });
+  assert.equal(nextAlarm(store.get("alarms", "a-cagd"), service.data(), at("2026-12-08", "08:00"), TZ), null);
+  // Its skips and until survive sync like any column.
+  assert.equal(service.listAlarms().find((x) => x.id === "a-cagd").until, "2026-12-10");
+});
+
+test("a holiday week of lectures is removed and comes back", () => {
+  const { store, service } = account("06:30");
+  const r = runTool(service, "remove_event", { event_id: "cagd-lec", scope: "occurrence", date: "2026-11-30", to: "2026-12-13" });
+  assert.deepEqual(r.skipped_dates, ["2026-11-30", "2026-12-07"]);
+  runTool(service, "remove_event", { event_id: "cagd-lec", scope: "occurrence", date: "2026-12-07", restore: true });
+  assert.deepEqual(store.get("events", "cagd-lec").exceptions, ["2026-11-30"]);
+});
+
+test("query_data and write_rows reach any table", () => {
+  const { store, service } = account("06:30");
+  const q = runTool(service, "query_data", { table: "alarms", where: { lead_event_id: "cagd-lec" } });
+  assert.equal(q.count, 1);
+  assert.ok(q.columns.includes("skips"));
+  runTool(service, "write_rows", { table: "alarms", rows: [{ id: "a-cagd", label: "Wake for CAGD" }] });
+  assert.equal(store.get("alarms", "a-cagd").label, "Wake for CAGD");
+  assert.equal(store.get("alarms", "a-cagd").lead_minutes, 45, "a patch keeps the other columns");
+  runTool(service, "write_rows", { table: "alarms", delete_ids: ["a-print"] });
+  assert.equal(store.get("alarms", "a-print").deleted, 1);
+  assert.throws(() => runTool(service, "query_data", { table: "secrets" }), /table must be one of/);
+  assert.equal(toolByName.get("write_rows").permission, "risky");
 });
 
 test("skip_alarm fails, and says so, when there is nothing to skip", () => {
@@ -116,11 +154,6 @@ test("the model is told what \"today only\" means and has the tool to do it", ()
   assert.match(INSTRUCTIONS, /today only.*skip_alarm/s);
   assert.match(INSTRUCTIONS, /only when the tool returned without an error/);
   assert.match(toolByName.get("set_alarms_enabled").description, /Not for one day/);
-});
-
-test("a complaint about the alarm is not answered with the alarm list", () => {
-  const { service } = account("07:51");
-  assert.equal(quickAnswer(service, "my alarm rang anyway...? and on my phone TWICE...?"), null);
 });
 
 // --- bug 2: the second ring --------------------------------------------------------------

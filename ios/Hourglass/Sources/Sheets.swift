@@ -237,9 +237,10 @@ struct SessionSheet: View {
     var body: some View {
         let notes = occ.course_id.map { cid in store.courseNotes(cid).filter { $0.session_date == occ.session } } ?? []
         let mark = store.markMap[markId(occ.course_id, occ.event_id, occ.session)]
-        SheetFrame(title: occ.title, subtitle: "\(Dates.long(occ.date))  ·  \(Dates.range(occ.start_time, occ.end_time))" + (occ.location.map { "  ·  \($0)" } ?? "")) {
+        SheetFrame(title: occ.title, subtitle: "\(Dates.long(occ.date))  ·  \(Dates.range(occ.start_time, occ.end_time))") {
             HStack(spacing: 8) {
                 Chip(text: kindLabel(occ.kind), tint: Color(hex: occ.color))
+                RoomTag(room: occ.location, color: occ.color)
                 if let c = occ.code { Chip(text: c, tint: H.muted) }
             }
             SectionLabel(text: "This day")
@@ -288,6 +289,8 @@ struct AlarmSheet: View {
     @State private var label = ""
     @State private var course: String?
     @State private var lead = "15"
+    @State private var skips: [SkipRange] = []
+    @State private var until: String?
 
     var body: some View {
         SheetFrame(title: "New alarm") {
@@ -297,6 +300,7 @@ struct AlarmSheet: View {
                 DayToggles(days: $days)
                 T(days.isEmpty ? "No days selected: rings once, at the next matching time." : "Repeats on the highlighted days.", 12, H.faint)
                 Field(label: "Label", text: $label)
+                SkipRulesEditor(skips: $skips, until: $until)
             } else {
                 Field(label: "Minutes before", text: $lead)
                 T("COURSE", 12, H.muted)
@@ -309,9 +313,9 @@ struct AlarmSheet: View {
                         let today = Dates.today()
                         date = Dates.epoch(today, time) > nowMs() ? today : Dates.add(today, 1)
                     }
-                    store.addAlarm(label: label, time: time, days: days, date: date, leadCourse: nil, leadMinutes: nil)
+                    store.addAlarm(label: label, time: time, days: days, date: date, leadCourse: nil, leadMinutes: nil, skips: skips, until: until)
                 } else {
-                    store.addAlarm(label: "", time: nil, days: [], date: nil, leadCourse: course, leadMinutes: Int(lead))
+                    store.addAlarm(label: "", time: nil, days: [], date: nil, leadCourse: course, leadMinutes: Int(lead), skips: skips, until: until)
                 }
                 dismiss()
             }
@@ -728,5 +732,55 @@ struct SettingsSheet: View {
             .onTapGesture { store.setRingtone(id) }
             Rectangle().fill(H.border).frame(height: 1)
         }
+    }
+}
+
+// MARK: - Skip rules
+
+// "Skip dates" (add a from/to range, list with remove) and "Ends on", shared by the new-alarm sheet and the rules sheet.
+struct SkipRulesEditor: View {
+    @Binding var skips: [SkipRange]
+    @Binding var until: String?
+    @State private var from: String? = Dates.today()
+    @State private var to: String? = Dates.today()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            FieldLabel(text: "Skip dates")
+            ForEach(Array(skips.enumerated()), id: \.offset) { i, r in
+                HStack {
+                    T(SkipRules.label(r, Dates.today()).prefix(1).uppercased() + SkipRules.label(r, Dates.today()).dropFirst(), 14, lines: 1)
+                    Spacer(minLength: 0)
+                    Button { skips.remove(at: i) } label: { Image(systemName: "xmark").font(.system(size: 14, weight: .medium)).foregroundStyle(H.muted).frame(width: 44, height: 36).contentShape(Rectangle()) }
+                }
+            }
+            HStack(alignment: .bottom, spacing: 12) {
+                DateField(label: "From", value: $from)
+                DateField(label: "To", value: $to)
+            }
+            HButton("Add skip", icon: "forward.end", compact: true, enabled: from != nil) {
+                let f = from ?? Dates.today()
+                let t = max(f, to ?? f)
+                skips = Store.applySkip(skips, f, t, false).sorted { $0.from < $1.from }
+            }
+            DateField(label: "Ends on", value: $until, clearable: true)
+        }
+    }
+}
+
+// The rules of an alarm already saved: skip dates and the end date.
+struct AlarmRulesSheet: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) private var dismiss
+    let alarm: Alarm
+    @State private var skips: [SkipRange] = []
+    @State private var until: String?
+
+    var body: some View {
+        SheetFrame(title: "Skip dates", subtitle: Alarms.displayLabel(alarm, store.db.courses, store.db.events)) {
+            SkipRulesEditor(skips: $skips, until: $until)
+            HButton("Save", icon: "checkmark", primary: true) { store.setRules(alarm, skips: skips, until: until); dismiss() }
+        }
+        .onAppear { skips = alarm.skips ?? []; until = alarm.until }
     }
 }

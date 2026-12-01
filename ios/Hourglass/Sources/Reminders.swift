@@ -60,6 +60,7 @@ struct RemindersView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     T(r.label, 16, bold: !s.done, lines: 2)
                     T(whenText(r, s, clock), 13, s.overdue ? H.accentInk : H.muted, lines: 1)
+                    if let line = SkipRules.line(r.skips, r.until, today: Dates.dayOf(clock)) { T(line, 12, H.gold, lines: 1) }
                 }
                 Spacer()
                 if s.overdue { Button { store.snoozeReminder(r.id) } label: { Image(systemName: "zzz").font(.system(size: 16)).foregroundStyle(H.muted).frame(width: 44, height: 44) } }

@@ -34,7 +34,10 @@ at the top right.
   minutes before every session of a course ("lecture reminders" in Settings
   adds one for every lecture). Ringtones: six built in, an uploaded audio
   file, or a song from Jukebox ("Set as alarm" there). Settings has "Test
-  alarm" to hear and see a real alarm right away.
+  alarm" to hear and see a real alarm right away. An alarm can skip dates
+  ("Skip today" on the Alarms page skips every alarm today; one alarm or a
+  range of dates, e.g. a holiday week, in its editor or by asking the
+  Assistant) and can end on a date; it stays on for every other day.
 - **Reminders**: "remind me to call mom at 6". Not alarms: at its time a
   reminder shows a notification (with Done and Snooze) and, if the user chose
   it, a short tone; then it waits as "overdue" until it is ticked done, like

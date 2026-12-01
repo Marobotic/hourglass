@@ -172,7 +172,6 @@ Responses:
 
 | status | body | meaning |
 |---|---|---|
-| `200` | `{ "ok": true, "quick": true }` | answered at once by the fast lane (timers, alarms, common requests), no model |
 | `202` | `{ "ok": true }` | a model run started |
 | `202` | `{ "ok": true, "queued": true, "id": "q…", "position": 1 }` | a run was busy: this message waits and runs next |
 | `202` | `{ "ok": true, "steer": true, "user_message_id": "u…" }` | delivered into the running reply |

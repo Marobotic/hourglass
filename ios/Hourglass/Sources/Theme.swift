@@ -505,7 +505,7 @@ struct BlockCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .trailing, spacing: 4) {
-                if let l = o.location { T(l, 14, H.soft, lines: 1) }
+                RoomTag(room: o.location, color: o.color)
                 if live { T(Dates.left((b.endMs - clock + 59_999) / 60_000), 13, H.accentInk, bold: true, lines: 1) }
             }
             .fixedSize()
@@ -527,5 +527,38 @@ struct BlockCard: View {
         }
         .opacity(past ? 0.6 : 1)
         .contentShape(Rectangle())
+    }
+}
+
+// The room, as its own element (patch 0.5): bold monospace on a solid fill of the course colour, square corners.
+// No room: nothing. `large` is the hero version with a small ROOM caption.
+struct RoomTag: View {
+    let room: String?
+    var color: String? = nil
+    var large = false
+    var body: some View {
+        if let r = room?.trimmingCharacters(in: .whitespaces), !r.isEmpty {
+            let fill = color.map { Color(hex: $0) } ?? H.accent
+            let ink = RoomTag.ink(color)
+            if large {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("ROOM").font(H.ui(11, .bold)).tracking(1.5).foregroundStyle(ink.opacity(0.75))
+                    Text(r).font(.custom("JetBrainsMono-Bold", fixedSize: 30)).monospacedDigit().foregroundStyle(ink).lineLimit(1).minimumScaleFactor(0.5)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(fill)
+            } else {
+                Text(r).font(.custom("JetBrainsMono-Bold", fixedSize: 13)).monospacedDigit().foregroundStyle(ink).lineLimit(1)
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(fill)
+            }
+        }
+    }
+    // Dark text on a light course colour (gold, sand), white on a dark one.
+    static func ink(_ hex: String?) -> Color {
+        let h = (hex ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        guard h.count == 6, let v = Int(h, radix: 16) else { return .white }
+        let r = Double((v >> 16) & 0xFF), g = Double((v >> 8) & 0xFF), b = Double(v & 0xFF)
+        return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? Color(hex: "#121212") : .white
     }
 }

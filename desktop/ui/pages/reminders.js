@@ -2,6 +2,7 @@
 // then it waits as overdue until it is ticked, like a to-do (RemindersPage.qml). Its settings sync to every device.
 import { h, icon, swap } from '../dom.js';
 import { timeSeg } from './alarms.js';
+import { rulesLine } from './rules.js';
 
 export default {
   mount(root, ctx, arg) {
@@ -94,7 +95,8 @@ export default {
       } }, r.done ? icon('check') : null);
       return h('div', { class: `card rem-row ${r.done ? 'done' : ''} ${r.overdue ? 'stripe' : ''}`, 'data-id': r.id },
         tick,
-        h('div', { class: 'col grow' }, h('span', { class: 'ellipsis rem-label', text: r.label }), h('small', { class: r.overdue ? 'ellipsis overdue' : 'ellipsis muted', text: whenText(r) })),
+        h('div', { class: 'col grow' }, h('span', { class: 'ellipsis rem-label', text: r.label }), h('small', { class: r.overdue ? 'ellipsis overdue' : 'ellipsis muted', text: whenText(r) }),
+          r.done ? null : rulesLine(U, r, U.dayOf(state.clock), (s) => api.action('skip_reminders', { reminder_ids: [r.id], from: s.from, to: s.to || s.from, undo: true }).then(load).catch(() => null))),
         r.overdue ? kit.btn('', () => api.action('update_reminder', { reminder_id: r.id, action: 'snooze' }).then(load), { kind: 'subtle', icon: 'timer', title: `Snooze ${settings.snooze_min} min` }) : null,
         !r.done ? kit.btn('', () => startEdit(r), { kind: 'subtle', icon: 'edit', title: 'Change' }) : null,
         kit.btn('', () => api.action('remove_reminder', { reminder_id: r.id }).then(load), { kind: 'subtle', icon: 'trash', title: 'Delete' }));

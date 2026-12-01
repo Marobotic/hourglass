@@ -14,6 +14,10 @@ const repeat = z
     until: date.optional().describe("Last date, inclusive (e.g. end of term). Omit to repeat forever"),
   })
   .describe("Omit for a one-off event");
+const skips = z
+  .array(z.object({ from: date, to: date.optional().describe("Inclusive; defaults to from") }))
+  .describe("Date ranges it does NOT ring/show on (exceptions to its schedule). Replaces the whole list; [] clears it");
+const until = date.nullable().describe("Last date it rings/shows, inclusive; null = forever");
 
 export const INSTRUCTIONS = `Hourglass is the user's calendar, notes, alarms, reminders and timers.
 Model: courses are folders (e.g. a university module). Events are one-off or recurring blocks of time, usually lectures of a course. Notes are Markdown (one line per line; fonts and sizes as <span style="font-family: Lora; font-size: 20px">, underline as <u>: keep those when rewriting a note), live in a course, and are stamped with a session_date: the date of the lecture they were written for.
@@ -22,7 +26,14 @@ Start with whats_now for anything about "now", "today" or "next"; get_schedule f
 To adjust the schedule: get_schedule or list_courses to find event ids, then update_event / add_event / remove_event. Mark days with mark_session (attended, absent, off).
 Anything that comes back every year (a birthday, an anniversary) is ONE event with repeat {freq: "yearly"} and no until, starting on the next (or the original) date; never add one event per year. The same goes for monthly things (rent, a bill): one event with repeat {freq: "monthly"}.
 When removing a single lecture of a recurring series use remove_event with scope "occurrence" and the date; only use scope "series" when the user wants the whole thing gone.
-Alarms: "skip my alarm today", "stop/turn off/cancel the alarm today only", "no alarm tomorrow", "just this once" mean skip_alarm (one ring skipped, the alarm stays on). Turning an alarm off (set_alarm enabled false, set_alarms_enabled) is for good, every day, until it is turned back on: never use it for one day. Say an alarm is skipped or off only when the tool returned without an error.
+Alarms and reminders have rules and exceptions: their schedule (time + days, a date, or N minutes before a course's sessions), skips (date ranges they do not ring on) and until (their last date).
+- "No alarms today", "today only", "I am already awake, cancel today's alarms", "don't wake me tomorrow": skip_alarms with all: true and from (today/tomorrow). Only one alarm named: skip_alarms with its alarm_ids.
+- "Every week except the week of the 14th", "not during the holidays", "skip next Monday": skip_alarms with from and to. Bring them back with undo: true.
+- "Until the end of term", "stop after Friday": set_alarm until. A whole new pattern: set_alarm with time/days.
+- The same for reminders: skip_reminders, update_reminder skips/until.
+- Lectures: no class on a day or a whole week: remove_event scope "occurrence" with date (and to for a range); restore: true brings them back. Their lecture alarms then do not ring either.
+Turning an alarm off (set_alarm enabled false, set_alarms_enabled) is for good, every day: never use it for a day or a week, use skips. Say something is skipped or off only when the tool returned without an error, and give the dates.
+Full control: query_data reads any table's raw rows (courses, events, notes, alarms, reminders, clocks, timers, marks, folders, files, prefs, ringtones) and write_rows creates, patches or deletes rows of any table, for anything the other tools cannot do. Prefer the specific tools when they fit.
 Permission modes govern whether a tool runs immediately or waits for the user's Apply action.`;
 
 export const TOOLS = [
@@ -154,8 +165,8 @@ export const TOOLS = [
   {
     name: "remove_event",
     title: "Remove event",
-    description: 'Remove one session of a recurring event (scope "occurrence" + date) or the whole event (scope "series").',
-    input: { event_id: z.string(), scope: z.enum(["occurrence", "series"]).default("series"), date: date.optional() },
+    description: 'Remove sessions of a recurring event (scope "occurrence" + date, plus to for every session in a date range, e.g. a holiday week) or the whole event (scope "series"). restore: true with scope "occurrence" brings removed sessions back.',
+    input: { event_id: z.string(), scope: z.enum(["occurrence", "series"]).default("series"), date: date.optional(), to: date.optional(), restore: z.boolean().optional() },
     destructive: true,
     run: (s, a) => s.removeEvent(a),
   },
@@ -317,15 +328,24 @@ export const TOOLS = [
       before: z.string().optional().describe("Course name or event id to ring before"),
       minutes_before: z.number().int().min(0).optional(),
       enabled: z.boolean().optional(),
+      skips: skips.optional(),
+      until: until.optional(),
     },
     run: (s, a) => s.setAlarm(a),
   },
   {
     name: "skip_alarm",
     title: "Skip alarm once",
-    description: 'Skip ONE ring of an alarm: "skip my alarm today", "turn off the alarm today only", "no alarm tomorrow". The alarm stays on for every other day. date: the day to skip (YYYY-MM-DD), default today; it skips the alarm\'s next ring on that day. Fails if the alarm has no ring left that day. undo: true brings a skipped ring back.',
+    description: 'Skip ONE ring of an alarm: "skip my alarm today", "turn off the alarm today only", "no alarm tomorrow". The alarm stays on for every other day. For several alarms ("no alarms today") or several days use skip_alarms. date: the day to skip (YYYY-MM-DD), default today; it skips the alarm\'s next ring on that day. Fails if the alarm has no ring left that day. undo: true brings a skipped ring back.',
     input: { alarm_id: z.string(), date: date.optional(), undo: z.boolean().optional() },
     run: (s, a) => (a.undo ? s.unskipAlarm(a) : s.skipAlarm(a)),
+  },
+  {
+    name: "skip_alarms",
+    title: "Skip alarms on dates",
+    description: 'Alarms do not ring from "from" to "to" (inclusive; one day if to is omitted) and stay on for every other day: "no alarms today", "skip my alarm all next week", "every week except the 14th-20th". all: true = every enabled alarm (lectures: false leaves lecture alarms out), or alarm_ids. undo: true takes that range out of their skips again. Returns the skips and next_at.',
+    input: { alarm_ids: z.array(z.string()).optional(), all: z.boolean().optional(), lectures: z.boolean().optional(), from: date.optional().describe("Default today"), to: date.optional(), undo: z.boolean().optional() },
+    run: (s, a) => s.skipAlarms(a),
   },
   {
     name: "set_lecture_reminders",
@@ -407,15 +427,22 @@ export const TOOLS = [
     name: "add_reminder",
     title: "Add a reminder",
     description: "\"Remind me to X at T\": use this, not an alarm or a timer (alarms are for waking up; the user asked for reminders to be their own thing). label: what to remember, short (\"Call mom\"). When: date + time, a time alone (today, or tomorrow if passed), in_minutes from now, or days for one that repeats (weekdays; all 7 = every day).",
-    input: { label: z.string(), date: date.optional(), time: time.optional(), in_minutes: z.number().optional(), days: z.array(weekday).optional() },
+    input: { label: z.string(), date: date.optional(), time: time.optional(), in_minutes: z.number().optional(), days: z.array(weekday).optional(), skips: skips.optional(), until: until.optional() },
     run: (s, a) => s.addReminder(a),
   },
   {
     name: "update_reminder",
     title: "Change a reminder",
     description: "action: done | undone | snooze (minutes; default the user's snooze length). Or change label, date, time or days (a new time shows it again).",
-    input: { reminder_id: z.string(), action: z.enum(["done", "undone", "snooze"]).optional(), minutes: z.number().optional(), label: z.string().optional(), date: date.optional(), time: time.optional(), days: z.array(weekday).optional() },
+    input: { reminder_id: z.string(), action: z.enum(["done", "undone", "snooze"]).optional(), minutes: z.number().optional(), label: z.string().optional(), date: date.optional(), time: time.optional(), days: z.array(weekday).optional(), skips: skips.optional(), until: until.optional() },
     run: (s, a) => s.updateReminder(a),
+  },
+  {
+    name: "skip_reminders",
+    title: "Skip reminders on dates",
+    description: "Reminders do not show from \"from\" to \"to\" (inclusive). all: true or reminder_ids. undo: true brings them back.",
+    input: { reminder_ids: z.array(z.string()).optional(), all: z.boolean().optional(), from: date.optional().describe("Default today"), to: date.optional(), undo: z.boolean().optional() },
+    run: (s, a) => s.skipReminders(a),
   },
   {
     name: "remove_reminder",
@@ -483,7 +510,7 @@ export const TOOLS = [
   {
     name: "set_alarms_enabled",
     title: "Turn alarms on or off",
-    description: "Turn alarms on or off FOR GOOD (every day, until turned back on): the listed alarm_ids, or all of them (all: true). Lecture alarms are included in all unless lectures: false. Not for one day (\"today only\", \"just tomorrow\"): use skip_alarm.",
+    description: "Turn alarms on or off FOR GOOD (every day, until turned back on): the listed alarm_ids, or all of them (all: true). Lecture alarms are included in all unless lectures: false. Not for one day or a week (\"today only\", \"just tomorrow\"): use skip_alarms.",
     input: { enabled: z.boolean(), alarm_ids: z.array(z.string()).optional(), all: z.boolean().optional(), lectures: z.boolean().optional() },
     run: (s, a) => {
       const pick = s.listAlarms().filter((x) => (a.all ? a.lectures !== false || !(x.lead_event_id || x.lead_course_id) : (a.alarm_ids ?? []).includes(x.id)));
@@ -522,6 +549,22 @@ export const TOOLS = [
     },
   },
   {
+    name: "query_data",
+    title: "Read raw data",
+    description: "Raw rows of any table, with every column: courses, events (repeat, exceptions = removed dates), notes, alarms (skips, until), reminders, clocks, timers, marks, folders, files, prefs, ringtones. where: column filters (text matches partly, case ignored). Use when the other tools do not show what you need.",
+    input: { table: z.string(), id: z.string().optional(), where: z.record(z.string(), z.any()).optional(), include_deleted: z.boolean().optional(), limit: z.number().int().min(1).max(1000).optional() },
+    readOnly: true,
+    run: (s, a) => s.queryData(a),
+  },
+  {
+    name: "write_rows",
+    title: "Change raw data",
+    description: "Create or change rows of any table directly, and delete rows by id: for anything the other tools cannot do. A row with an existing id is patched (only the given columns change); without an id it is new. Columns as query_data shows them (dates YYYY-MM-DD, times HH:MM, weekdays 1=Mon..7=Sun). Read the rows with query_data first.",
+    input: { table: z.string(), rows: z.array(z.record(z.string(), z.any())).optional(), delete_ids: z.array(z.string()).optional() },
+    destructive: true,
+    run: (s, a) => s.writeRows(a),
+  },
+  {
     name: "get_settings",
     title: "Get settings",
     description: "The app's settings: time zone, 12/24-hour clock, week start (ISO weekday), alarm sound on/off, ringtone, lecture reminder minutes.",
@@ -546,7 +589,7 @@ export const TOOL_CLASSES = {
   mark_session: "change", get_attendance: "read", get_notes: "read", search_notes: "read", add_note: "change", append_note: "change", update_note: "change", delete_note: "risky", note_versions: "read", restore_note_version: "change",
   list_drive: "read", read_file: "read", write_file: "change", edit_file: "risky", delete_file: "risky", rename_file: "change", list_file_versions: "read", restore_file_version: "change",
   move_file: "change", add_folder: "change", remove_folder: "risky", move_folder: "change",
-  list_alarms: "read", set_alarm: "change", skip_alarm: "change", set_lecture_reminders: "change", remove_alarm: "risky", list_ringtones: "read", set_ringtone: "change", remove_ringtone: "risky", world_clock: "read", add_clock: "change", set_home_zone: "change", remove_clock: "risky",
+  list_alarms: "read", set_alarm: "change", skip_alarm: "change", skip_alarms: "change", skip_reminders: "change", query_data: "read", write_rows: "risky", set_lecture_reminders: "change", remove_alarm: "risky", list_ringtones: "read", set_ringtone: "change", remove_ringtone: "risky", world_clock: "read", add_clock: "change", set_home_zone: "change", remove_clock: "risky",
   list_reminders: "read", reminder_settings: "read", add_reminder: "change", update_reminder: "change", remove_reminder: "risky", set_reminder_settings: "change", list_timers: "read", start_timer: "change", save_timer: "change", update_timer: "change", stop_timers: "change", set_alarms_enabled: "change", upcoming_events: "read", add_birthday: "change", get_settings: "read", set_settings: "change",
 };
 for (const tool of TOOLS) tool.permission = TOOL_CLASSES[tool.name];
